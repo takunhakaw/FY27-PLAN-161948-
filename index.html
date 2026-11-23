@@ -1344,7 +1344,7 @@ function expTab(p,c){
     return'<tr><th colspan="8" style="text-align:left;background:var(--accent-soft);color:var(--fg)">'+(g.m?esc(monthFull(p.id,g.m))+' 保留申請':'未指定月份')+'　保留中小計 $'+money(sum(act,'amount'))+(g.items.length>act.length?'(累計 $'+money(sum(g.items,'amount'))+')':'')+'</th></tr>'
      +by(g.items,'createdAt').map(function(x){var b=S.budgets.get(x.budgetId),a=isActive(x);
        return'<tr><td>'+esc(b?(b.cat?b.cat+'｜':'')+b.month+' '+b.item:monthFull(x.projectId,fm(x))+' 計畫書經費剩餘')+'</td><td class="n">'+money(x.amount)+'</td><td>'+esc(monthFull(x.projectId,x.toMonth))+'</td><td><span class="pill '+(a?(isDue(x)?'bad':'wait'):'draft')+'">'+(a?(isDue(x)?'保留中・已到期':'保留中'):'已解除')+'</span></td><td class="rest">'+esc(x.reason)+'</td><td>'+fdate(x.createdAt)+'</td><td>'+(a?'':fdate(x.resolvedAt)+' '+esc(x.resolvedNote||''))+'</td><td class="act">'+(canWrite&&a?'<button class="btn sm" data-a="release" data-id="'+x.id+'">解除保留</button> ':'')+rowBtns('carryover',x.id)+'</td></tr>'}).join('')}).join('');
-  var s1=sec('經費實際核銷(依核銷日期的月份分組)',(canWrite?'<button class="btn sm" data-a="expImport">匯入核銷明細</button>':'')+addBtn('expenditure','新增核銷'),table(['核銷日期','扣抵項目','場次','#金額','憑證號','會計科目','差異說明',''],rows,
+  var s1=sec('經費實際核銷(依核銷日期的月份分組)',(canWrite?'<button class="btn sm" data-a="expImport">匯入核銷明細</button>':'')+'<button class="btn sm" data-a="expExport">匯出核銷明細表</button>'+addBtn('expenditure','新增核銷'),table(['核銷日期','扣抵項目','場次','#金額','憑證號','會計科目','差異說明',''],rows,
     '<tr><td colspan="3">已核銷合計</td><td class="n">'+money(c.spent)+'</td><td colspan="4">'+(kids('expenditures',p.id).some(function(x){return!x.budgetId})?'含未列入預算的新增項目 $'+money(sum(kids('expenditures',p.id).filter(function(x){return!x.budgetId}),'amount')):'')+'</td></tr>','尚無核銷紀錄'),1);
   var s2=sec('經費保留/展延單(依保留所屬月份)',addBtn('carryover','新增保留/展延'),cr?'<div class="tw"><table><thead><tr><th>保留內容</th><th class="n">金額</th><th>延至</th><th>狀態</th><th>原因說明</th><th>建立日</th><th>解除</th><th></th></tr></thead><tbody>'+cr+'</tbody><tfoot><tr><td>保留中總計(方案層標記)</td><td class="n">'+money(c.held)+'</td><td colspan="6"></td></tr></tfoot></table></div>':'<p class="hint" style="padding:.8rem .9rem">尚無保留或展延。申請時選擇是哪個月份的計畫書經費剩餘、要延到哪個月,填金額與原因即可。</p>',1);
   if(isMob())return expTabM(p,c,late,s1,top,s2);
@@ -1383,7 +1383,8 @@ function reportBody(p,c){
    +A.map(function(a){var at=sum(c.T.filter(function(t){return t.kind===a.kind}),'times'),hh=sum(c.T.filter(function(t){return t.kind===a.kind}),'hhTimes'),x=audActual(p.id,a);return'<tr><td>'+co+'</td><td>'+esc(a.kind)+'</td><td>'+cell(a.expPeople)+'</td><td>'+cell(a.expTimes)+'</td><td>'+x.people+'</td><td>'+at+'</td><td>'+x.hh+'</td><td>'+hh+'</td><td>'+pct(at,a.expTimes)+'%</td></tr>'}).join('')
    +'</tbody><tfoot><tr><td></td><td>總計</td><td>'+c.expPeople+'</td><td>'+c.expTimes+'</td><td>'+c.actPeople+'</td><td>'+c.actTimes+'</td><td>'+c.actHH+'</td><td>'+c.actHHTimes+'</td><td>'+c.timeRate+'%</td></tr></tfoot></table>';
   var R=kids('resources',p.id),corp=R.filter(function(r){return r.type==='企業捐助'}),phys=R.filter(function(r){return r.type==='物力'}),oth=R.filter(function(r){return r.type==='其他資源連結'});
-  h+='<p style="margin-top:.8rem">(2) 財力(經費)</p><table><thead><tr><th>執行中心</th><th>POA預算</th><th>計畫書經費</th><th>實際執行經費</th><th>執行率</th></tr></thead><tbody><tr><td>'+co+'</td><td>'+money(poaAmt(p))+'</td><td>'+money(c.total)+'</td><td>'+money(c.spent)+'</td><td>'+c.rate+'%</td></tr></tbody><tfoot><tr><td>總計</td><td>'+money(poaAmt(p))+'</td><td>'+money(c.total)+'</td><td>'+money(c.spent)+'</td><td>'+c.rate+'%</td></tr><tr><td colspan="5">本方案為企業捐助 '+(corp.length?'☑是(企業名稱:'+esc(corp.map(function(r){return r.name}).join('、'))+',捐助金額 '+money(sum(corp,'amount'))+' 元)　☐否':'☐是　☑否')+'</td></tr></tfoot></table>'
+  var ep0=effPoa(p),splitRow=(ep0&&(ep0.split||(ep0.codeTotal&&Math.abs(ep0.codeTotal-ep0.amount)>0.005)))?'<tr><td colspan="5">事工編碼 '+esc(ep0.code||p.code||'')+' 全年 POA 共 $'+money(ep0.codeTotal)+(ep0.n>1?',同編碼共 '+ep0.n+' 個方案':'')+';上表「POA預算」為本方案的分配額 $'+money(ep0.amount)+(ep0.est?'(尚未設定分配額,暫以平均估算)':'')+'</td></tr>':'';
+  h+='<p style="margin-top:.8rem">(2) 財力(經費)</p><table><thead><tr><th>執行中心</th><th>POA預算</th><th>計畫書經費</th><th>實際執行經費</th><th>執行率</th></tr></thead><tbody><tr><td>'+co+'</td><td>'+money(poaAmt(p))+'</td><td>'+money(c.total)+'</td><td>'+money(c.spent)+'</td><td>'+c.rate+'%</td></tr></tbody><tfoot><tr><td>總計</td><td>'+money(poaAmt(p))+'</td><td>'+money(c.total)+'</td><td>'+money(c.spent)+'</td><td>'+c.rate+'%</td></tr>'+splitRow+'<tr><td colspan="5">本方案為企業捐助 '+(corp.length?'☑是(企業名稱:'+esc(corp.map(function(r){return r.name}).join('、'))+',捐助金額 '+money(sum(corp,'amount'))+' 元)　☐否':'☐是　☑否')+'</td></tr></tfoot></table>'
    +'<p style="margin-top:.8rem">(3) 物力</p><table><thead><tr><th>執行中心</th><th>物力資源</th></tr></thead><tbody><tr><td>'+co+'</td><td>'+(phys.length?esc(phys.map(function(r){return r.name+(r.amount?'($'+money(r.amount)+')':'')}).join('、')):'無')+'</td></tr></tbody></table>'
    +'<p style="margin-top:.8rem">(4) 其他資源連結</p><table><thead><tr><th>執行中心</th><th>其他資源</th></tr></thead><tbody><tr><td>'+co+'</td><td>'+(oth.length?esc(oth.map(function(r){return r.name}).join('、')):'無')+'</td></tr></tbody></table>';
   h+='<h4>5. 方案/活動實施情形概述</h4><p>(1) 活動辦理概述</p>';
@@ -2154,6 +2155,30 @@ function expRender(){
    +'<p class="hint">「(未列入預算的新增項目)」會以費用說明為名獨立記錄,並出現在成果報告「計畫書外新增項目」。系統會記住你的選擇,下次同樣的費用說明自動歸入。</p>';
   go.disabled=!ok.length;go.textContent=ok.length?'匯入 '+ok.length+' 筆':'匯入';
 }
+/* 匯出核銷明細表:欄位與「匯入核銷明細」相同(日期/費用說明/事工編號/憑證編號/金額/會計科目/備註),明細依類別分組,可直接再匯入 */
+function expExportSheets(pid){
+  var p=S.projects.get(pid)||{},ex=kids('expenditures',pid),NEW='計畫書外新增項目',g={},keys=[];
+  ex.forEach(function(x){var b=x.budgetId?S.budgets.get(x.budgetId):null,cat=b?catOf(b):NEW;if(!g[cat]){g[cat]=[];keys.push(cat)}g[cat].push({x:x,b:b})});
+  keys.sort(function(a,b){var ia=CATS.indexOf(a),ib=CATS.indexOf(b);if(a===NEW)ia=999;if(b===NEW)ib=999;if(ia<0)ia=500;if(ib<0)ib=500;return ia-ib||(a>b?1:-1)});
+  var rows=[['日期','費用說明','事工編號/活動編號','憑證編號','金額','會計科目','備註']],total=0;
+  keys.forEach(function(cat,ci){
+    var list=g[cat].sort(function(a,b){return String(a.x.date||'').localeCompare(String(b.x.date||''))}),sub=0;
+    if(ci)rows.push(['','','','','','','']);
+    rows.push(['【類別】'+cat+'('+list.length+' 筆)','','','','','','']);
+    list.forEach(function(r){var x=r.x,amt=Number(x.amount)||0;sub+=amt;
+      rows.push([String(x.date||'').replace(/-/g,'/'),(r.b?r.b.item:'')||x.desc||'',p.code||'',x.receipt||'',amt,cat===NEW?'':cat,[x.moveNote,x.diffNote].filter(Boolean).join(';')])});
+    total+=sub;rows.push(['','類別小計:'+cat,'','',Math.round(sub*100)/100,'','']);
+  });
+  if(!keys.length)rows.push(['(尚無核銷紀錄)','','','','','','']);
+  rows.push(['','','','','','','']);rows.push(['合計核銷金額','','','',Math.round(total*100)/100,'','']);
+  return[{name:'核銷明細',widths:[14,30,20,16,14,18,30],rows:rows}];
+}
+async function expExport(){
+  var pid=V.pid,p=S.projects.get(pid);if(!p)return;
+  if(!kids('expenditures',pid).length){toast('這個方案還沒有核銷紀錄');return}
+  var fn=String((p.code||'方案')+'_'+(p.name||'')+'_核銷明細表_'+today().replace(/-/g,'')).replace(/[\\\/:*?"<>|\r\n]+/g,'_')+'.xlsx';
+  try{await downloads.save({filename:fn,data:xlsxBuild(expExportSheets(pid))});toast('已儲存核銷明細表(Excel)')}catch(e){if(e&&e.code!=='declined')toast('下載失敗('+(e&&e.code||'錯誤')+')')}
+}
 function openExpImport(){
   document.getElementById('layer').innerHTML='<div class="ov"><div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="mt"><header id="mt">匯入核銷明細</header><div style="padding:1rem 1.1rem;display:grid;gap:.8rem">'
    +'<div class="note info" style="margin:0">直接選擇原有系統輸出的「各類費用核銷明細表」(<b>PDF</b>、Excel .xlsx 或 CSV 皆可),或貼上表格。讀取欄位:日期、費用說明、事工編號/活動編號、憑證編號、金額、會計科目、備註。借支、核銷員工等個人資料不會讀入。</div>'
@@ -2275,7 +2300,7 @@ var A={
  importBook:function(d){openBook(d.m)},
  bookTpl:function(){bookTplDownload()},
  bookGo:function(){bookGo()},
- expImport:function(){openExpImport()},
+ expImport:function(){openExpImport()},expExport:function(){expExport()},
  expPreview:function(){var t=document.getElementById('exptext').value;if(!t.trim()){document.getElementById('imperr').textContent='請先貼上內容。';return}document.getElementById('imperr').textContent='';try{expLoaded(parseVoucherTable(voucherRowsAny(t)))}catch(e){document.getElementById('imperr').textContent='無法讀取貼上的內容:'+(e&&e.message||e)}},
  expGo:function(){expGo()},
  help:function(){window.__help()},
