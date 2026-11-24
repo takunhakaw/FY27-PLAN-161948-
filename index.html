@@ -2136,7 +2136,7 @@ function expAnalyze(){
     if(!st.ign&&r.code&&p.code){var pc=String(p.code).trim().toUpperCase(),okc=[r.code,r.voucher].some(function(v){v=String(v||'').trim().toUpperCase();return v&&(v===pc||v.indexOf(pc)===0||pc.indexOf(v)===0)})||/^#/.test(String(r.code).trim());if(!okc)errs.push('事工編號 '+r.code+' 與本方案('+p.code+')不符')}
     var key=[date,amt,r.voucher||'',desc].join('|');
     if(!errs.length){
-      if(ex.some(function(e){return e.date===date&&Number(e.amount)===amt&&(e.receipt||'')===(r.voucher||'')&&(raw.batch?e.batch===raw.batch:(e.desc||'')===desc)}))errs.push('已匯入過');
+      if(ex.some(function(e){return e.date===date&&Number(e.amount)===amt&&(e.receipt||'')===(r.voucher||'')&&(raw.batch?e.batch===raw.batch:((e.desc||'')===desc||!!(r.voucher&&e.receipt===r.voucher)))}))errs.push('已匯入過');
       else if(seen[key])errs.push('檔案內重複');seen[key]=1}
     var bid=st.choice[n]!=null?st.choice[n]:(errs.length?'__new':matchBudget(pid,desc,date));
     items.push({n:n,r:r,date:date,amt:amt,desc:desc,err:errs.join(';'),bid:bid})});
@@ -2155,29 +2155,65 @@ function expRender(){
    +'<p class="hint">「(未列入預算的新增項目)」會以費用說明為名獨立記錄,並出現在成果報告「計畫書外新增項目」。系統會記住你的選擇,下次同樣的費用說明自動歸入。</p>';
   go.disabled=!ok.length;go.textContent=ok.length?'匯入 '+ok.length+' 筆':'匯入';
 }
-/* 匯出核銷明細表:欄位與「匯入核銷明細」相同(日期/費用說明/事工編號/憑證編號/金額/會計科目/備註),明細依類別分組,可直接再匯入 */
-function expExportSheets(pid){
-  var p=S.projects.get(pid)||{},ex=kids('expenditures',pid),NEW='計畫書外新增項目',g={},keys=[];
-  ex.forEach(function(x){var b=x.budgetId?S.budgets.get(x.budgetId):null,cat=b?catOf(b):NEW;if(!g[cat]){g[cat]=[];keys.push(cat)}g[cat].push({x:x,b:b})});
-  keys.sort(function(a,b){var ia=CATS.indexOf(a),ib=CATS.indexOf(b);if(a===NEW)ia=999;if(b===NEW)ib=999;if(ia<0)ia=500;if(ib<0)ib=500;return ia-ib||(a>b?1:-1)});
-  var rows=[['日期','費用說明','事工編號/活動編號','憑證編號','金額','會計科目','備註']],total=0;
-  keys.forEach(function(cat,ci){
-    var list=g[cat].sort(function(a,b){return String(a.x.date||'').localeCompare(String(b.x.date||''))}),sub=0;
-    if(ci)rows.push(['','','','','','','']);
-    rows.push(['【類別】'+cat+'('+list.length+' 筆)','','','','','','']);
-    list.forEach(function(r){var x=r.x,amt=Number(x.amount)||0;sub+=amt;
-      rows.push([String(x.date||'').replace(/-/g,'/'),(r.b?r.b.item:'')||x.desc||'',p.code||'',x.receipt||'',amt,cat===NEW?'':cat,[x.moveNote,x.diffNote].filter(Boolean).join(';')])});
-    total+=sub;rows.push(['','類別小計:'+cat,'','',Math.round(sub*100)/100,'','']);
-  });
-  if(!keys.length)rows.push(['(尚無核銷紀錄)','','','','','','']);
-  rows.push(['','','','','','','']);rows.push(['合計核銷金額','','','',Math.round(total*100)/100,'','']);
-  return[{name:'核銷明細',widths:[14,30,20,16,14,18,30],rows:rows}];
+/* 匯出核銷明細表:版面比照原系統「各類費用核銷明細表」(單號/表頭/明細/合計/借支/歸還/核准簽核欄),費用說明以「類別」呈現 */
+var EXPF_STYLES='<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="6"><font><name val="Calibri"/><family val="2"/><sz val="11"/></font><font><name val="微軟正黑體"/><sz val="10"/></font><font><name val="微軟正黑體"/><b val="1"/><sz val="14"/></font><font><name val="微軟正黑體"/><b val="1"/><sz val="10"/></font><font><name val="微軟正黑體"/><sz val="9"/><u val="single"/></font><font><name val="微軟正黑體"/><sz val="9"/></font></fonts><fills count="3"><fill><patternFill/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="00F2F2F2"/><bgColor rgb="00F2F2F2"/></patternFill></fill></fills><borders count="4"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="00000000"/></left><right style="thin"><color rgb="00000000"/></right><top style="double"><color rgb="00000000"/></top><bottom style="thin"><color rgb="00000000"/></bottom></border><border><left style="thin"><color rgb="00000000"/></left><right style="thin"><color rgb="00000000"/></right><top style="thin"><color rgb="00000000"/></top><bottom style="thin"><color rgb="00000000"/></bottom></border><border><left style="thin"><color rgb="00000000"/></left><right style="thin"><color rgb="00000000"/></right><top style="thin"><color rgb="00000000"/></top><bottom style="double"><color rgb="00000000"/></bottom></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="16"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="2" borderId="1" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" indent="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="2" xfId="0"/><xf numFmtId="3" fontId="1" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="3" fontId="3" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="right" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="2" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="3" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center" indent="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="3" xfId="0"/><xf numFmtId="0" fontId="4" fillId="0" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="0" fontId="5" fillId="0" borderId="0" applyAlignment="1" xfId="0"><alignment horizontal="left" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+function expFormXlsx(o){
+  var enc=new TextEncoder(),H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',N=Math.max(13,o.items.length),rows=[],mg=[],r=0,total=0;
+  var row=function(ht,st,vals,merges){r++;rows.push({r:r,ht:ht,st:st,vals:vals});(merges||[]).forEach(function(m){mg.push(m.replace(/#/g,r))})};
+  row(28,[1,0,0,2],['單號：（系統匯出）','','','各類費用核銷明細表'],['A#:C#','D#:I#']);
+  row(24,[3,3,3,3,3,3,3,3,3],['日  期','費 用 說 明','','事工編號/活動編號','','憑證編號','金  額','會計科目','備   註'],['B#:C#','D#:E#']);
+  for(var i=0;i<N;i++){var it=o.items[i];if(it)total+=Number(it.amount)||0;
+    row(20,[4,5,6,4,6,4,7,4,8],it?[it.date,it.desc,'',it.code,'',it.voucher,Number(it.amount)||0,it.account,it.note]:['','','','','','','','',''],['B#:C#','D#:E#'])}
+  var last=r;total=Math.round(total*100)/100;
+  row(22,[9,6,6,6,6,6,10,6,6],['合計核銷金額：','','','','','',{f:'SUM(G3:G'+last+')',v:total},'',''],['A#:F#','H#:I#']);
+  row(22,[9,6,6,6,6,6,10,5,6],['借支金額：','','','','','','','借支日期：',''],['A#:F#','H#:I#']);
+  row(32,[5,6,6,6,6,6,6,11,6],['歸還本會：1.現金$____________　　2.匯款$____________　　3.代扣款項$____________','','','','','','','歸還日期：　年　月　日\n出納點收：',''],['A#:G#','H#:I#']);
+  row(72,[11,6,6,6,6,6,6,6,6],['本會尚欠：  $________________________\n1.現金\n2.匯款： 郵  局：_______ 郵局   戶名：____________    局號：____________    帳號：____________\n               銀行別：____________ 銀行   ____________ 分行   戶名：____________    帳號：______________','','','','','','','',''],['A#:I#']);
+  row(22,[5,6,5,6,5,6,6,5,6],['核銷員工：'+(o.emp||''),'','員工編號：','','部門別：'+(o.dept||''),'','','起單日期：'+o.stamp,''],['A#:B#','C#:D#','E#:G#','H#:I#']);
+  row(24,[12,13,13,13,13,13,13,12,13],['核准主管：','','','','','','','核准日期：',''],['A#:G#','H#:I#']);
+  row(18,[14],['本單據由會計據以入帳。  本會將基於個人資料保護法及相關法令之規定下，依本會政策，蒐集、處理及利用您的個人資料。'],['A#:I#']);
+  row(18,[15],['注意事項：請依會計手冊之規範辦理。  [ 列印日期：'+o.printDate+' ]'],['A#:I#']);
+  var col=function(i){return String.fromCharCode(65+i)};
+  var x=H+'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr baseColWidth="8" defaultRowHeight="15"/><cols>'+[14,18,18,10,10,12,14,14,14].map(function(w,j){return'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+w+'" customWidth="1"/>'}).join('')+'</cols><sheetData>'
+   +rows.map(function(R){return'<row r="'+R.r+'" ht="'+R.ht+'" customHeight="1">'+R.st.map(function(sty,i){var v=R.vals[i],ref=col(i)+R.r;
+      if(v===''||v==null)return'<c r="'+ref+'" s="'+sty+'"/>';
+      if(typeof v==='number')return'<c r="'+ref+'" s="'+sty+'"><v>'+v+'</v></c>';
+      if(typeof v==='object')return'<c r="'+ref+'" s="'+sty+'"><f>'+xesc(v.f)+'</f><v>'+v.v+'</v></c>';
+      return'<c r="'+ref+'" s="'+sty+'" t="inlineStr"><is><t xml:space="preserve">'+xesc(v)+'</t></is></c>'}).join('')+'</row>'}).join('')
+   +'</sheetData><mergeCells count="'+mg.length+'">'+mg.map(function(m){return'<mergeCell ref="'+m+'"/>'}).join('')+'</mergeCells><pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.5" footer="0.5"/><pageSetup orientation="landscape" paperSize="9" fitToHeight="1" fitToWidth="1"/></worksheet>';
+  var files=[],add=function(n,t){files.push({name:n,data:enc.encode(t)})};
+  add('[Content_Types].xml',H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  add('_rels/.rels',H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  add('xl/workbook.xml',H+'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="各類費用核銷明細表" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="124519" fullCalcOnLoad="1"/></workbook>');
+  add('xl/_rels/workbook.xml.rels',H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  add('xl/styles.xml',H+EXPF_STYLES);
+  add('xl/worksheets/sheet1.xml',x);
+  return zipStore(files);
 }
-async function expExport(){
+function expExportMonths(pid){var m={};kids('expenditures',pid).forEach(function(x){var k=String(x.date||'').slice(0,7);if(!/^\d{4}-\d{2}$/.test(k))return;var o=m[k]||(m[k]={n:0,sum:0});o.n++;o.sum+=Number(x.amount)||0});return Object.keys(m).sort().map(function(k){return{k:k,n:m[k].n,sum:Math.round(m[k].sum*100)/100}})}
+function expExportData(pid,ym){
+  var p=S.projects.get(pid)||{},NEW='計畫書外新增項目',g={};
+  kids('expenditures',pid).forEach(function(x){if(String(x.date||'').slice(0,7)!==ym)return;var b=x.budgetId?S.budgets.get(x.budgetId):null,cat=b?catOf(b):NEW,o=g[cat]||(g[cat]={n:0,sum:0});o.n++;o.sum+=Number(x.amount)||0});
+  var ord=function(c){var i=CATS.indexOf(c);return c===NEW?999:(i<0?500:i)},y=Number(ym.slice(0,4)),mo=Number(ym.slice(5,7)),last=new Date(y,mo,0).getDate(),dt=y+'/'+p2(mo)+'/'+p2(last);
+  return Object.keys(g).sort(function(a,b){return ord(a)-ord(b)||(a>b?1:-1)}).map(function(cat,i){return{date:dt,desc:cat,code:p.code||'',voucher:'#'+(i+1),amount:Math.round(g[cat].sum*100)/100,account:'',note:'共 '+g[cat].n+' 筆'}})
+}
+function expExport(){
   var pid=V.pid,p=S.projects.get(pid);if(!p)return;
-  if(!kids('expenditures',pid).length){toast('這個方案還沒有核銷紀錄');return}
-  var fn=String((p.code||'方案')+'_'+(p.name||'')+'_核銷明細表_'+today().replace(/-/g,'')).replace(/[\\\/:*?"<>|\r\n]+/g,'_')+'.xlsx';
-  try{await downloads.save({filename:fn,data:xlsxBuild(expExportSheets(pid))});toast('已儲存核銷明細表(Excel)')}catch(e){if(e&&e.code!=='declined')toast('下載失敗('+(e&&e.code||'錯誤')+')')}
+  var ms=expExportMonths(pid);
+  if(!ms.length){toast('這個方案還沒有核銷紀錄');return}
+  var cur=today().slice(0,7),def=ms.some(function(m){return m.k===cur})?cur:ms[ms.length-1].k;
+  document.getElementById('layer').innerHTML='<div class="ov"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><header id="mt">匯出各類費用核銷明細表</header><div style="padding:1rem 1.1rem;display:grid;gap:.8rem">'
+   +'<div class="note info" style="margin:0">依選擇的月份(核銷日期所在月份),匯出「類別統計」:每個類別一列、金額為該月合計,不含逐筆明細。版面同「各類費用核銷明細表」。</div>'
+   +'<div class="fld"><label for="expm">核銷月份 <i>*</i></label><select id="expm">'+ms.map(function(m){return'<option value="'+m.k+'"'+(m.k===def?' selected':'')+'>'+m.k.slice(0,4)+' 年 '+Number(m.k.slice(5))+' 月(共 '+m.n+' 筆,$'+money(m.sum)+')</option>'}).join('')+'</select></div>'
+   +'<div class="foot"><button type="button" class="btn" data-a="mclose">取消</button><button type="button" class="btn pri" data-a="expExportGo">匯出 Excel</button></div></div></div></div>';
+  modalOpen=true;
+}
+async function expExportGo(){
+  var pid=V.pid,p=S.projects.get(pid),sel=document.getElementById('expm');if(!p||!sel)return;
+  var ym=sel.value,items=expExportData(pid,ym);if(!items.length){toast('這個月份沒有核銷紀錄');return}
+  var d=new Date(),ds=today().replace(/-/g,'/'),stamp=d.getFullYear()+' 年'+p2(d.getMonth()+1)+' 月'+p2(d.getDate())+' 日';
+  var fn=String((p.code||'方案')+'_'+(p.name||'')+'_各類費用核銷明細表_'+ym.replace('-','')).replace(/[\\\/:*?"<>|\r\n]+/g,'_')+'.xlsx';
+  try{await downloads.save({filename:fn,data:expFormXlsx({items:items,emp:myName(),dept:p.center||'',stamp:stamp,printDate:ds})});closeModal();toast('已儲存 '+ym.slice(0,4)+' 年 '+Number(ym.slice(5))+' 月類別統計(Excel)')}catch(e){if(e&&e.code!=='declined')toast('下載失敗('+(e&&e.code||'錯誤')+')')}
 }
 function openExpImport(){
   document.getElementById('layer').innerHTML='<div class="ov"><div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="mt"><header id="mt">匯入核銷明細</header><div style="padding:1rem 1.1rem;display:grid;gap:.8rem">'
@@ -2300,7 +2336,7 @@ var A={
  importBook:function(d){openBook(d.m)},
  bookTpl:function(){bookTplDownload()},
  bookGo:function(){bookGo()},
- expImport:function(){openExpImport()},expExport:function(){expExport()},
+ expImport:function(){openExpImport()},expExport:function(){expExport()},expExportGo:function(){expExportGo()},
  expPreview:function(){var t=document.getElementById('exptext').value;if(!t.trim()){document.getElementById('imperr').textContent='請先貼上內容。';return}document.getElementById('imperr').textContent='';try{expLoaded(parseVoucherTable(voucherRowsAny(t)))}catch(e){document.getElementById('imperr').textContent='無法讀取貼上的內容:'+(e&&e.message||e)}},
  expGo:function(){expGo()},
  help:function(){window.__help()},
