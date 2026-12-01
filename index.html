@@ -691,7 +691,10 @@ var FYLIST=(function(){var a=[];for(var i=20;i<=60;i++)a.push('FY'+i);return a})
 var STATUS=['草稿','待督導核示','待總督導核示','待區處長核示','執行中','結案待報告','已結案'];
 var APPROVER={'待督導核示':'督導','待總督導核示':'總督導','待區處長核示':'區處長'};
 var NEXT={'待督導核示':'待總督導核示','待總督導核示':'待區處長核示','待區處長核示':'執行中'};
-var KINDS=['受助童','受助家長','社區童','社區居民','社工員','志工(實習生)','督導','講師'];
+var KINDS=['受助童','手足','受助家長','社區童','社區居民','社工員','志工(實習生)','督導','講師'];
+/* 受助家庭 = 受助童 + 手足 + 受助家長;手足不再歸在社區童 */
+var KGROUP={'受助家庭':['受助童','手足','受助家長']};
+function kindGroup(k){return KGROUP['受助家庭'].indexOf(k)>=0?'受助家庭':k}
 var MONTHS=['10月','11月','12月','1月','2月','3月','4月','5月','6月','7月','8月','9月'];
 var SDGS=['SDG1 終結貧窮','SDG2 終結飢餓','SDG3 健康與福祉','SDG4 優質教育','SDG5 性別平等','SDG6 淨水與衛生','SDG7 可負擔能源','SDG8 良好工作與經濟成長','SDG9 產業創新與基礎建設','SDG10 減少不平等','SDG11 永續城鄉','SDG12 責任消費與生產','SDG13 氣候行動','SDG14 水下生態','SDG15 陸域生態','SDG16 和平正義','SDG17 夥伴關係'];
 var COLS=['projects','objectives','audiences','budgets','memos','events','attendances','expenditures','carryovers','resources','feedbacks','staff','poaPlans','poaVersions','participants','budgetVersions'];
@@ -705,9 +708,17 @@ var V={tab:'home',pid:null,ptab:'plan'};
 var raf=0;
 var MP={list:[],at:0,loading:false,err:''};
 async function mpLoad(){if(MP.loading||!window.__mypoa)return;MP.loading=true;try{var r=await window.__mypoa();MP.list=r.items||[];MP.err=''}catch(e){MP.err=String(e&&e.message||e)}MP.at=Date.now();MP.loading=false;sched()}
+function mpMerge(r,a){var m=Object.assign({},a);m.months=Object.assign({},a.months||{});m.codes=[a.code];m.byCode={};m.byCode[a.code]=Number(a.amount)||0;
+  if(!r)return m;
+  r.amount=(Number(r.amount)||0)+(Number(a.amount)||0);r.total=(Number(r.total)||0)+(Number(a.total)||0);
+  if(r.codes.indexOf(a.code)<0){r.codes.push(a.code);r.code=r.code+'、'+a.code}
+  r.byCode[a.code]=(r.byCode[a.code]||0)+(Number(a.amount)||0);
+  Object.keys(a.months||{}).forEach(function(k){r.months[k]=(Number(r.months[k])||0)+(Number(a.months[k])||0)});
+  r.noplan=!!(r.noplan&&a.noplan);return r}
+/* 一個方案可對應多個督導派發的編碼(方案的事工編碼欄可填多個,或督導把同一方案綁到多個編碼):額度合併計算 */
 function mpAll(){var res={},used={};if(!MP.list.length)return{map:res,pending:[]};var mine=[];S.projects.forEach(function(p){mine.push(p)});mine.sort(function(a,b){return(a.createdAt||0)-(b.createdAt||0)});
-  MP.list.forEach(function(a,i){if(a.pid&&S.projects.get(a.pid)){res[a.pid]=a;used[i]=1}});
-  mine.forEach(function(p){if(res[p.id])return;var best=-1;MP.list.forEach(function(a,i){if(used[i]||a.code!==p.code)return;if(best<0||(a.center===p.center&&MP.list[best].center!==p.center))best=i});if(best>=0){res[p.id]=MP.list[best];used[best]=1}});
+  MP.list.forEach(function(a,i){if(a.pid&&S.projects.get(a.pid)){res[a.pid]=mpMerge(res[a.pid],a);used[i]=1}});
+  mine.forEach(function(p){pCodes(p).forEach(function(cd){var best=-1;MP.list.forEach(function(a,i){if(used[i]||a.code!==cd)return;if(best<0||(a.center===p.center&&MP.list[best].center!==p.center))best=i});if(best>=0){res[p.id]=mpMerge(res[p.id],MP.list[best]);used[best]=1}})});
   return{map:res,pending:MP.list.filter(function(a,i){return!used[i]})}}
 function mpOf(p){return p?(mpAll().map[p.id]||null):null}
 
@@ -804,7 +815,7 @@ function openQuick(bid){
   window.__q={pid:p.id,m:mqMonth(p,c),bid:bid||'',n:0,sum:0,recent:[],busy:false};
   var q=window.__q,np=noPlanOf(p);
   document.getElementById('layer').innerHTML='<div class="ov mq-ov"><div class="modal mq-sheet" role="dialog" aria-modal="true" aria-labelledby="mt"><header id="mt"><span>快速核銷</span><button type="button" class="btn sm" data-a="mclose">完成</button></header><div class="mq-body">'
-   +(np?'<div class="fld"><label for="qd">費用說明 <i>*</i></label><input type="text" id="qd" placeholder="例如:活動點心" autocomplete="off"></div>'
+   +(np?'<div class="fld"><label for="qd">費用說明 <i>*</i></label><input type="text" id="qd" placeholder="例如:活動點心" autocomplete="off"></div>'+(projCodesUI(p).length>1?'<div class="fld"><label for="qpc">歸屬的 POA 事工編碼</label><select id="qpc">'+projCodesUI(p).map(function(c){return'<option>'+esc(c)+'</option>'}).join('')+'</select></div>':'')
         :'<div class="fld"><label for="qb">扣抵預算項目 <i>*</i></label><select id="qb">'+qOpts(p,q.m)+'</select><div class="help" id="qhint"></div></div>')
    +'<div class="two"><div class="fld"><label for="qa">金額(元) <i>*</i></label><input type="number" id="qa" inputmode="decimal" min="0" step="any" placeholder="0" autocomplete="off"></div><div class="fld"><label for="qdt">核銷日期</label><input type="date" id="qdt" value="'+today()+'"></div></div>'
    +'<div class="two"><div class="fld"><label for="qr">憑證/單據號</label><input type="text" id="qr" autocomplete="off"></div><div class="fld"><label for="qn">備註/差異說明</label><input type="text" id="qn" autocomplete="off"></div></div>'
@@ -821,7 +832,7 @@ async function qSave(){
   if(!(amt>0)){err.textContent='請填寫大於 0 的金額。';return}
   if(!date){err.textContent='請選擇核銷日期。';return}
   if(!np){var c=calc(p.id);if(amt>c.avail){err.textContent='金額超過方案可用餘額 $'+money(c.avail)+'。';return}}
-  var data={projectId:p.id,budgetId:bid,date:date,amount:amt,receipt:(g('qr').value||'').trim(),diffNote:(g('qn').value||'').trim()};if(np)data.desc=desc;
+  var data={projectId:p.id,budgetId:bid,date:date,amount:amt,receipt:(g('qr').value||'').trim(),diffNote:(g('qn').value||'').trim()};if(np){data.desc=desc;var qpc=g('qpc');if(qpc)data.pcode=qpc.value}
   q.busy=true;var btn=g('qsave');btn.disabled=true;
   try{
     var id=await saveDoc('expenditures',null,data);await qWait(function(){return S.expenditures.has(id)});
@@ -851,7 +862,7 @@ function openMqMenu(){
 }
 
 /* ---------- calculations (the “virtual columns”) ---------- */
-function noPlanOf(p){if(!p)return false;if(p.noPlan==='1'||p.noPlan===true)return true;if(!POAON){var ma=mpOf(p);return!!(ma&&ma.noplan)}var cd=poaCodeFor(p),r=false;if(!cd)return false;S.poaPlans.forEach(function(pl){if(pl.center===p.center&&pl.noplan&&pl.noplan[cd])r=true});return r}
+function noPlanOf(p){if(!p)return false;if(p.noPlan==='1'||p.noPlan===true)return true;if(!POAON){var ma=mpOf(p);return!!(ma&&ma.noplan)}var cs=poaCodesFor(p),r=false;if(!cs.length)return false;S.poaPlans.forEach(function(pl){if(pl.center===p.center&&pl.noplan&&cs.some(function(cd){return pl.noplan[cd]}))r=true});return r}
 function isActive(c){return c.status!=='已解除'}
 function fyOf(pid){var p=S.projects.get(pid);return(p&&p.fy)||'FY26'}
 function fyStart(fy){var n=parseInt(String(fy).replace(/\D/g,''),10);return 1999+(isNaN(n)?26:n)}/* FY26 = 2025/10–2026/09:10月所在的曆年 = 2000+FY數字−1 */
@@ -872,11 +883,20 @@ function monthFull(pid,m){if(!m)return'';var d=monthDate(fyOf(pid),m);return m+'
 function isDue(c){if(!isActive(c)||MONTHS.indexOf(c.toMonth)<0)return false;return monthDate(fyOf(c.projectId),c.toMonth)<=new Date()}
 function poaBinds(center){var m={};if(!POAON)return m;S.poaPlans.forEach(function(pl){if(center&&pl.center!==center)return;var vs=versionsOf(pl.id),l=vs[vs.length-1];if(l&&l.binds)Object.keys(l.binds).forEach(function(c){if(l.binds[c])m[c]=l.binds[c]})});return m}
 function poaPrior(center){var r=[];if(!POAON)return r;S.poaPlans.forEach(function(pl){if(center&&pl.center!==center)return;var vs=versionsOf(pl.id),l=vs[vs.length-1];if(!l||!l.prior)return;Object.keys(l.prior).forEach(function(c){(l.prior[c]||[]).forEach(function(id){if(id)r.push([c,id])})})});S.poaPlans.forEach(function(pl){if(center&&pl.center!==center)return;var vs=versionsOf(pl.id),l=vs[vs.length-1];if(!l||!l.more)return;Object.keys(l.more).forEach(function(c){(l.more[c]||[]).forEach(function(id){if(id)r.push([c,id])})})});return r}
-function poaCodeFor(p){var b=poaBinds(p.center),k=Object.keys(b);for(var i=0;i<k.length;i++)if(b[k[i]]===p.id)return k[i];var pr=poaPrior(p.center);for(var j=0;j<pr.length;j++)if(pr[j][1]===p.id)return pr[j][0];return p.code||''}
+/* 一個方案可對應多個 POA 事工編碼(例如同一份計畫書由 2 個編碼供應經費):
+   方案的「事工編碼」欄可填多個,以「、」「,」或空白分隔;督導在年度 POA 也可把同一方案綁定到多個編碼。 */
+function pCodes(p){return String((p&&p.code)||'').split(/[、,\uFF0C;\uFF1B\s]+/).filter(Boolean)}
+function pHas(p,c){return!!c&&pCodes(p).indexOf(c)>=0}
+function poaCodesFor(p){var out=[],b=poaBinds(p.center);Object.keys(b).forEach(function(c){if(b[c]===p.id&&out.indexOf(c)<0)out.push(c)});poaPrior(p.center).forEach(function(x){if(x[1]===p.id&&out.indexOf(x[0])<0)out.push(x[0])});if(!out.length)out=pCodes(p);var f=pCodes(p)[0];if(f&&out.indexOf(f)>0){out.splice(out.indexOf(f),1);out.unshift(f)}return out}
+function poaCodeFor(p){return poaCodesFor(p)[0]||''}
+function projCodesUI(p){if(!p)return[];if(POAON)return poaCodesFor(p);var ma=mpOf(p);return ma&&ma.codes&&ma.codes.length?ma.codes:pCodes(p)}
+function codeField(p,x,key,label){var cs=projCodesUI(p);if(cs.length<2)return null;return{k:key||'pcode',l:label||'歸屬的 POA 事工編碼',t:'select',opts:cs.map(function(c){return{v:c,l:c}}),help:'此方案有多個事工編碼:選擇這筆經費由哪個編碼的 POA 額度支應。未選擇時歸入第一個編碼('+cs[0]+')。'}}
+/* 某筆預算/核銷歸屬哪個 POA 編碼:有標記(pcode)且屬於該方案的編碼就用標記,否則歸第一個編碼 */
+function poaCodeOf(p,x,cs){cs=cs||poaCodesFor(p);return x&&x.pcode&&cs.indexOf(x.pcode)>=0?x.pcode:(cs[0]||'')}
 function poaSplit(l,cd,center,pid){
   var t=0;(l.lines||[]).forEach(function(x){if(x.c===cd)t+=Number(x.a)||0});t=Math.round(t*100)/100;
   var al=(l.alloc&&l.alloc[cd])||{},pri=((l.prior&&l.prior[cd])||[]),parts=[];
-  S.projects.forEach(function(x){if(x.center===center&&poaCodeFor(x)===cd&&pri.indexOf(x.id)<0)parts.push(x)});
+  S.projects.forEach(function(x){if(x.center===center&&poaCodesFor(x).indexOf(cd)>=0&&pri.indexOf(x.id)<0)parts.push(x)});
   parts.sort(function(a,b){return String(a.name).localeCompare(String(b.name))||(a.id>b.id?1:-1)});
   var r={total:t,n:parts.length,split:parts.length>1,est:false,amount:t,map:{}};
   if(parts.length<=1){parts.forEach(function(x){r.map[x.id]=t});if(pid&&pri.indexOf(pid)>=0&&al[pid]!=null)r.amount=Number(al[pid])||0;return r}
@@ -887,7 +907,7 @@ function poaSplit(l,cd,center,pid){
   r.est=free.length>0;r.estIds=free.map(function(x){return x.id});
   if(pid){if(r.map[pid]!=null){r.amount=r.map[pid];r.est=r.estIds.indexOf(pid)>=0}else if(pri.indexOf(pid)>=0&&al[pid]!=null)r.amount=Number(al[pid])||0;else r.est=true}
   return r}
-function effPoa(p){if(!POAON){var ma=mpOf(p);return ma?{amount:Number(ma.amount)||0,ver:ma.ver,fy:ma.fy,code:ma.code,codeTotal:Number(ma.total)||0,split:false,est:false,n:1,months:ma.months||{},mp:true}:null}var best=null,cd=poaCodeFor(p);S.poaPlans.forEach(function(pl){if(pl.center!==p.center)return;var vs=versionsOf(pl.id),l=vs[vs.length-1];if(!l)return;var f=false;(l.lines||[]).forEach(function(x){if(x.c===cd)f=true});if(!f)return;var sp=poaSplit(l,cd,p.center,p.id);best={amount:sp.amount,ver:l.ver,fy:pl.fy,code:cd,codeTotal:sp.total,split:sp.split,est:sp.est&&sp.split,n:sp.n}});return best}
+function effPoa(p){if(!POAON){var ma=mpOf(p);return ma?{amount:Number(ma.amount)||0,ver:ma.ver,fy:ma.fy,code:ma.code,codeTotal:Number(ma.total)||0,split:false,est:false,n:1,months:ma.months||{},mp:true,codes:ma.codes||[ma.code],byCode:ma.byCode||null}:null}var best=null,cs=poaCodesFor(p);S.poaPlans.forEach(function(pl){if(pl.center!==p.center)return;var vs=versionsOf(pl.id),l=vs[vs.length-1];if(!l)return;var hit=[],amt=0,ct=0,spl=false,est=false,nn=1,by={};cs.forEach(function(cd){var f=false;(l.lines||[]).forEach(function(x){if(x.c===cd)f=true});if(!f)return;var sp=poaSplit(l,cd,p.center,p.id);hit.push(cd);amt+=sp.amount;ct+=sp.total;by[cd]=sp.amount;if(sp.split)spl=true;if(sp.est&&sp.split)est=true;nn=Math.max(nn,sp.n)});if(!hit.length)return;best={amount:Math.round(amt*100)/100,ver:l.ver,fy:pl.fy,code:hit.join('、'),codes:hit,byCode:by,codeTotal:Math.round(ct*100)/100,split:spl,est:est,n:nn}});return best}
 function poaSplitNote(e){if(!e||!e.split)return'';return'(同事工編碼 '+e.code+' 共 '+e.n+' 個方案,編碼全年 $'+money(e.codeTotal)+',本方案分配 $'+money(e.amount)+(e.est?',尚未設定分配額,暫以平均估算':'')+')'}
 function poaAmt(p){var e=effPoa(p);return e?e.amount:(Number(p.poa)||0)}
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
@@ -938,7 +958,7 @@ function catOf(b){return b.cat||'未分類'}
 function catList(B){var m={},o=[];B.forEach(function(b){var c=catOf(b);if(!m[c]){m[c]=1;o.push(c)}});var rk=function(c){var i=CATS.indexOf(c);return c==='未分類'?999:i>=0?i:500};o.sort(function(a,b){return rk(a)-rk(b)||(a>b?1:-1)});return o}
 var ENT={
  project:{col:'projects',label:'方案基本資料',fields:function(){return[
-  {k:'code',l:'事工編碼',t:'text',req:1,list:MP.list.map(function(a){return a.code}),help:MP.list.length?'督導已派發的編碼可直接從清單選取,選取後會自動帶入名稱、年度、月份與 POA 額度限制。':'只需填編碼'},
+  {k:'code',l:'事工編碼',t:'text',req:1,list:MP.list.map(function(a){return a.code}),help:(MP.list.length?'督導已派發的編碼可直接從清單選取,選取後會自動帶入名稱、年度、月份與 POA 額度限制。':'只需填編碼')+'。同一份計畫書若有 2 個以上事工編碼,請全部填入,以「、」分隔(例如 S221、S31);額度與經費會合併計算,預算與核銷可再標記歸屬哪個編碼。'},
   {k:'name',l:'方案名稱',t:'text',req:1},
   {k:'center',l:'執行中心',t:'text',req:1,ph:'例如 OO中心'},
   {k:'fy',l:'年度',t:'select',opts:FYLIST,req:1,help:'年度為 10月至隔年9月。FY26 = 2025/10 至 2026/09;FY27 = 2026/10 至 2027/09'},
@@ -950,6 +970,7 @@ var ENT={
   {k:'need',l:'需求評估',t:'long',help:'區域問題與服務現況、可行性評估;感覺性、表達性、規範性、比較性需求'},
   {k:'startDate',l:'執行起日',t:'date'},{k:'endDate',l:'執行迄日',t:'date'},
   {k:'place',l:'執行地點/場地',t:'text'},
+  {k:'plannedSessions',l:'預計辦理場次(原始計畫書)',t:'text',help:'依原始計畫書填寫,供督導系統「執行率分析表」比對實際場次。單一月份的方案填數字即可(例如 4,算在計畫月份);跨月份請填「10月:4、11月:3」。'},
   {k:'method',l:'執行方式及內容',t:'long',help:'概述即可,逐場流程請在「活動場次」填寫'},
   {k:'poa',l:'POA 預算(元,備用)',t:'money',help:'年度 POA 由督導在督導系統統一建置並綁定方案;這裡只在方案尚未綁定 POA 時作為備用數字'}]},
   init:function(){return{fy:curFY(),month:MONTHS[0]}},
@@ -972,9 +993,9 @@ var ENT={
   {k:'month',l:'月份',t:'select',opts:MONTHS,req:1},{k:'no',l:'項次',t:'num'},
   {k:'item',l:'項目',t:'text',req:1},
   {k:'price',l:'單價(元)',t:'money',req:1},{k:'qty',l:'數量',t:'num',req:1},{k:'unit',l:'單位',t:'text',ph:'式 / 人 / 份'},
-  {k:'note',l:'說明',t:'text',help:'各單項不足時得核實勻支'}]},
+  {k:'note',l:'說明',t:'text',help:'各單項不足時得核實勻支'}].concat((function(){var f=codeField(S.projects.get(pid),x);return f?[f]:[]})())},
   init:function(pid){return{month:MONTHS[0],qty:1,no:kids('budgets',pid).length+1}},
-  validate:function(v,old,pid){var p=S.projects.get(pid),ep=effPoa(p);if(!ep||noPlanOf(p))return;var t=Math.round((v.price||0)*(v.qty||0)*100)/100,o=sum(kids('budgets',pid).filter(function(b){return!old||b.id!==old.id}),'total');if(o+t>ep.amount+0.005)return'計畫書經費合計會變成 $'+money(Math.round((o+t)*100)/100)+',超過督導派發的 POA 額度 $'+money(ep.amount)+'(最多還可編列 $'+money(Math.max(0,Math.round((ep.amount-o)*100)/100))+')。'},
+  validate:function(v,old,pid){var p=S.projects.get(pid),ep=effPoa(p);if(!ep||noPlanOf(p))return;var t=Math.round((v.price||0)*(v.qty||0)*100)/100;var cs0=ep.codes||[];if(cs0.length>1&&ep.byCode){var cd0=cs0.indexOf(v.pcode)>=0?v.pcode:cs0[0],lim0=ep.byCode[cd0]||0,o0=sum(kids('budgets',pid).filter(function(b){return(!old||b.id!==old.id)&&(cs0.indexOf(b.pcode)>=0?b.pcode:cs0[0])===cd0}),'total');if(o0+t>lim0+0.005)return'事工編碼 '+cd0+' 的計畫書經費合計會變成 $'+money(Math.round((o0+t)*100)/100)+',超過該編碼的 POA 額度 $'+money(lim0)+'(最多還可編列 $'+money(Math.max(0,Math.round((lim0-o0)*100)/100))+')。請改選其他編碼,或調整金額。';return}var o=sum(kids('budgets',pid).filter(function(b){return!old||b.id!==old.id}),'total');if(o+t>ep.amount+0.005)return'計畫書經費合計會變成 $'+money(Math.round((o+t)*100)/100)+',超過督導派發的 POA 額度 $'+money(ep.amount)+'(最多還可編列 $'+money(Math.max(0,Math.round((ep.amount-o)*100)/100))+')。'},
   before:function(v){v.total=Math.round((v.price||0)*(v.qty||0)*100)/100;return v}},
  event:{col:'events',label:'活動場次',fields:function(pid){var r=fyRange(pid);return[
   {k:'date',l:'日期(起)',t:'date',req:1,help:'單日活動只填這一欄;日期不設年度限制,請自行確認年份'},
@@ -1011,7 +1032,7 @@ var ENT={
   save:async function(v,old,pid){
     if(old){var nc=String(v.code).trim().toUpperCase(),oc=old.code;
       await saveDoc('participants',old.id,{kind:v.kind,code:nc,hh:(v.hh||'').trim(),note:v.note||''});
-      if(nc!==oc){var at=kids('attendances',pid);for(var i=0;i<at.length;i++){var r=at[i].roster||[];if(r.indexOf(oc)>=0)await saveDoc('attendances',at[i].id,{roster:r.map(function(c){return c===oc?nc:c})})}}
+      if(nc!==oc||v.kind!==old.kind)await partReassign(pid,oc,nc,old.kind,v.kind,(v.hh||'').trim());
       return}
     var mo=0;kids('participants',pid).forEach(function(x){mo=Math.max(mo,x.order||0)});
     for(var j=0;j<v.codes.length;j++)await saveDoc('participants',null,{projectId:pid,kind:v.kind,code:v.codes[j],hh:(v.hh||'').trim(),note:v.note||'',order:++mo});
@@ -1022,9 +1043,9 @@ var ENT={
   {k:'moveNote',l:'系統異動備註',t:'text',help:'選了不同月份時,留空會自動寫入「X月預算保留,改列Y月使用」;也可自行填寫(會帶入成果報告)'},
   {k:'eventId',l:'對應場次(選填)',t:'select',opts:eventOpts(pid)},
   {k:'date',l:'核銷日期',t:'date',req:1},{k:'amount',l:'金額(元)',t:'money',req:1},
-  {k:'receipt',l:'憑證/單據號',t:'text'},{k:'account',l:'會計科目(選填)',t:'text'},{k:'diffNote',l:'差異說明',t:'text',help:'實際與計畫不同時填寫,會帶入成果報告'}];if(np)arr.splice(1,0,{k:'desc',l:'費用說明(無計畫書,請寫明用途)',t:'text',req:1});return arr},
+  {k:'receipt',l:'憑證/單據號',t:'text'},{k:'account',l:'會計科目(選填)',t:'text'},{k:'diffNote',l:'差異說明',t:'text',help:'實際與計畫不同時填寫,會帶入成果報告'}];if(np)arr.splice(1,0,{k:'desc',l:'費用說明(無計畫書,請寫明用途)',t:'text',req:1});if(ni){var cf=codeField(S.projects.get(pid),x,'pcode','此筆經費歸屬的 POA 事工編碼');if(cf)arr.splice(2,0,cf)}return arr},
   init:function(){return{date:today()}},
-  before:function(v){var b=S.budgets.get(v.budgetId);if(v.useMonth&&b&&v.useMonth===b.month)v.useMonth='';if(v.useMonth&&b&&!v.moveNote)v.moveNote=b.month+'預算保留,改列'+v.useMonth+'使用';if(!v.useMonth&&v.moveNote&&/預算保留,改列/.test(v.moveNote))v.moveNote='';return v},
+  before:function(v){var b=S.budgets.get(v.budgetId);if(b)v.pcode='';if(v.useMonth&&b&&v.useMonth===b.month)v.useMonth='';if(v.useMonth&&b&&!v.moveNote)v.moveNote=b.month+'預算保留,改列'+v.useMonth+'使用';if(!v.useMonth&&v.moveNote&&/預算保留,改列/.test(v.moveNote))v.moveNote='';return v},
   validate:function(v,old,pid){if(old&&old.src==='import')return;var c=calc(pid);if(noPlanOf(S.projects.get(pid)))return;if(v.amount>c.avail+(old?old.amount:0))return'金額超過方案可用餘額 $'+money(c.avail+(old?old.amount:0))+'。'}},
  carryover:{col:'carryovers',label:'經費保留/展延單',fields:function(pid){return[
   {k:'budgetId',l:'保留的預算項目(選填)',t:'select',opts:[{v:'',l:'(不指定:該月計畫書經費整體剩餘)'}].concat(budgetOpts(pid)),help:'選了項目,這筆保留會顯示在「預算」頁該項目的「保留展延」欄並扣抵該項目餘額,保留所屬月份自動帶入該項目的月份。'},
@@ -1033,9 +1054,10 @@ var ENT={
   {k:'amount',l:'保留/回存金額(元)',t:'money',req:1},
   {k:'reason',l:'原因說明',t:'long',req:1},
   {k:'status',l:'狀態',t:'select',opts:['保留中','已解除'],help:'動支或確定不再保留時改為「已解除」,金額即回到可用餘額'},
-  {k:'resolvedNote',l:'解除說明',t:'text'}]},
+  {k:'resolvedNote',l:'解除說明(用畢情形)',t:'text',help:'例如:11/20 已用於期末成果展,核銷單據 No.123'},
+  {k:'resolvedDate',l:'用畢/解除日期',t:'date',help:'狀態改為「已解除」時自動帶入今天,可自行修改;督導系統的執行率分析表「用畢/確認」會顯示這個日期。'}]},
   init:function(){var m=(new Date().getMonth()+1)+'月';return{status:'保留中',fromMonth:MONTHS.indexOf(m)>=0?m:MONTHS[0]}},
-  before:function(v){if(v.status==='已解除'&&!v.resolvedAt)v.resolvedAt=Date.now();if(v.status==='保留中')v.resolvedAt=null;return v},
+  before:function(v){if(v.status==='已解除'&&!v.resolvedAt)v.resolvedAt=Date.now();if(v.status==='已解除'&&!v.resolvedDate)v.resolvedDate=today();if(v.status==='保留中'){v.resolvedAt=null;v.resolvedDate=''}return v},
   validate:function(v,old,pid){
     var bd=v.budgetId?S.budgets.get(v.budgetId):null;
     if(bd)v.fromMonth=bd.month;
@@ -1135,7 +1157,7 @@ function openForm(entKey,pid,old,extra){
   if(entKey==='project'){var sd=form.querySelector('[name="startDate"]'),ms=form.querySelector('[name="month"]');
     if(sd&&ms)sd.addEventListener('change',function(){var m=/^\d{4}-(\d{2})/.exec(sd.value);if(m){ms.value=(+m[1])+'月'}});
     var ce=form.querySelector('[name="code"]');
-    if(ce&&!old&&MP.list.length)ce.addEventListener('change',function(){var a=MP.list.filter(function(x){return x.code===ce.value.trim()})[0];if(!a)return;var set=function(k,v){var el=form.querySelector('[name="'+k+'"]');if(el&&v&&!el.value)el.value=v};set('name',a.name);set('center',a.center);var fe=form.querySelector('[name="fy"]');if(fe&&a.fy)fe.value=a.fy;var m1=MONTHS.filter(function(m){return a.months&&a.months[m]})[0];if(m1&&ms)ms.value=m1;var ne=form.querySelector('[name="noPlan"]');if(ne)ne.value=a.noplan?'1':''})}
+    if(ce&&!old&&MP.list.length)ce.addEventListener('change',function(){var a=MP.list.filter(function(x){return x.code===pCodes({code:ce.value})[0]})[0];if(!a)return;var set=function(k,v){var el=form.querySelector('[name="'+k+'"]');if(el&&v&&!el.value)el.value=v};set('name',a.name);set('center',a.center);var fe=form.querySelector('[name="fy"]');if(fe&&a.fy)fe.value=a.fy;var m1=MONTHS.filter(function(m){return a.months&&a.months[m]})[0];if(m1&&ms)ms.value=m1;var ne=form.querySelector('[name="noPlan"]');if(ne)ne.value=a.noplan?'1':''})}
   form.addEventListener('submit',async function(ev){
     ev.preventDefault();var err=document.getElementById('merr');err.textContent='';
     var v={};
@@ -1230,7 +1252,7 @@ function planTab(p,c){
 }
 function budgetTab(p,c){
   var ep=effPoa(p),note='';
-  if(noPlanOf(p)){}else if(ep){var d=ep.amount-c.total;var sn=ep.split?esc(poaSplitNote(ep)):'';note=d<0?'<div class="note bad">計畫書經費 $'+money(c.total)+' 超過年度 POA 登記額 $'+money(ep.amount)+'(v'+ep.ver+')共 $'+money(-d)+sn+(POAON?',請調整預算,或到「年度 POA」辦理異動。':',請調整預算,或請督導調整 POA。')+'</div>':'<div class="note info">'+(ep.mp?'督導派發的 POA 額度':'年度 POA 登記額')+' $'+money(ep.amount)+'(v'+ep.ver+')'+sn+(ep.mp&&ep.months&&Object.keys(ep.months).length?'(月別:'+MONTHS.filter(function(m){return ep.months[m]}).map(function(m){return m+' $'+money(ep.months[m])}).join('、')+')':'')+'・計畫書經費 $'+money(c.total)+' ・ '+(d?'尚有 $'+money(d)+' 未編入預算':'已全數編入預算')+'。</div>'}
+  if(noPlanOf(p)){}else if(ep){var d=ep.amount-c.total;var sn=(ep.split?esc(poaSplitNote(ep)):'')+(ep.codes&&ep.codes.length>1&&ep.byCode?'(編碼別額度:'+esc(ep.codes.map(function(c){return c+' $'+money(ep.byCode[c])}).join('、'))+')':'');note=d<0?'<div class="note bad">計畫書經費 $'+money(c.total)+' 超過年度 POA 登記額 $'+money(ep.amount)+'(v'+ep.ver+')共 $'+money(-d)+sn+(POAON?',請調整預算,或到「年度 POA」辦理異動。':',請調整預算,或請督導調整 POA。')+'</div>':'<div class="note info">'+(ep.mp?'督導派發的 POA 額度':'年度 POA 登記額')+' $'+money(ep.amount)+'(v'+ep.ver+')'+sn+(ep.mp&&ep.months&&Object.keys(ep.months).length?'(月別:'+MONTHS.filter(function(m){return ep.months[m]}).map(function(m){return m+' $'+money(ep.months[m])}).join('、')+')':'')+'・計畫書經費 $'+money(c.total)+' ・ '+(d?'尚有 $'+money(d)+' 未編入預算':'已全數編入預算')+'。</div>'}
   else if(noPlanOf(p))note='<div class="note info">本方案設定為「該案無須計畫書」:不需編列預算,也不比對年度 POA 的計畫書經費。經費請在「核銷與展延」直接登記,並填寫費用說明,核銷金額仍會計入年度 POA 的已核銷。</div>';
   else if(!POAON)note='<div class="note warn">督導尚未派發 POA 給這個方案(事工編碼 '+esc(p.code)+')。可先自行編列預算,待督導派發後,系統會以派發的 POA 額度檢查,超過時會限制儲存。</div>';
   else note='<div class="note warn">這個方案(事工編碼 '+esc(p.code)+')尚未登記在「年度 POA」。請到「年度 POA」以方案為單位登記,系統才能比對 POA 與計畫書經費。</div>';
@@ -1242,7 +1264,7 @@ function budgetTab(p,c){
     var bs=by(c.B.filter(function(b){return b.month===m}),'no'),t=sum(bs,'total'),sp=SM[m]||0,h=HM[m]||0;
     var mo=MV.o[m]||0,mi=MV.i[m]||0;rows.push('<tr><th colspan="12" style="text-align:left;background:var(--accent-soft);color:var(--fg)">'+esc(monthFull(p.id,m))+'　計畫書 $'+money(t)+' ・ 已核銷 $'+money(sp)+(mi?'(含他月保留款轉入 $'+money(mi)+')':'')+(h?' ・ 保留 $'+money(h):'')+(mo?' ・ 保留轉出(改列他月使用) $'+money(mo):'')+' ・ 餘額 $'+money(t-sp-h-mo+mi)+'</th></tr>');
     bs.forEach(function(b){var x=budgetCalc(b);
-      rows.push('<tr'+(x.left<0?' class="neg"':'')+'><td>'+esc(catOf(b))+(catOk(b.cat)?'':' <span class="pill wait" title="不在公司規定類別">⚠</span>')+'</td><td class="n">'+esc(b.no)+'</td><td>'+esc(b.item)+'</td><td class="n">'+money(b.price)+'</td><td class="n">'+esc(b.qty)+'</td><td>'+esc(b.unit||'')+'</td><td class="n">'+money(b.total)+'</td><td class="n">'+money(x.spent)+'</td><td class="n">'+money(x.held)+'</td><td class="n bal">'+money(x.left)+'</td><td>'+esc(b.note||'')+'</td><td class="act">'+rowBtns('budget',b.id)+'</td></tr>')})});
+      rows.push('<tr'+(x.left<0?' class="neg"':'')+'><td>'+esc(catOf(b))+(catOk(b.cat)?'':' <span class="pill wait" title="不在公司規定類別">⚠</span>')+'</td><td class="n">'+esc(b.no)+'</td><td>'+esc(b.item)+(projCodesUI(p).length>1?' <span class="pill info">'+esc(projCodesUI(p).indexOf(b.pcode)>=0?b.pcode:projCodesUI(p)[0])+'</span>':'')+'</td><td class="n">'+money(b.price)+'</td><td class="n">'+esc(b.qty)+'</td><td>'+esc(b.unit||'')+'</td><td class="n">'+money(b.total)+'</td><td class="n">'+money(x.spent)+'</td><td class="n">'+money(x.held)+'</td><td class="n bal">'+money(x.left)+'</td><td>'+esc(b.note||'')+'</td><td class="act">'+rowBtns('budget',b.id)+'</td></tr>')})});
   var msum=months.map(function(m){var bs=c.B.filter(function(b){return b.month===m}),t=sum(bs,'total'),sp=SM[m]||0,h=HM[m]||0;var mo=MV.o[m]||0,mi=MV.i[m]||0;return'<tr><td>'+esc(monthFull(p.id,m))+'</td><td class="n">'+money(t)+'</td><td class="n">'+money(sp)+(mi?'<br><small>含轉入 '+money(mi)+'</small>':'')+'</td><td class="n">'+money(h+mo)+(mo?'<br><small>含轉出 '+money(mo)+'</small>':'')+'</td><td class="n">'+money(t-sp-h-mo+mi)+'</td><td class="n">'+(t?pct(sp-mi,t):0)+'%</td></tr>'});
   return note+catWarn(c.B)+sec('經費預算明細(依月份)',impBtn('budget')+addBtn('budget','新增預算項目'),
     '<div style="padding:.6rem .9rem">'+seg+'</div>'+table(['類別','#項次','項目','#單價','#數量','單位','#總價','#已核銷','#保留展延','#餘額','說明',''],rows,
@@ -1253,6 +1275,27 @@ function budgetTab(p,c){
 }
 function hhList(pid){var m={};kids('participants',pid).forEach(function(x){if(!x.hh)return;m[x.hh]=(m[x.hh]||0)+1});return Object.keys(m).sort().map(function(h){return{code:h,n:m[h]}})}
 function partsSorted(pid){return kids('participants',pid).sort(function(a,b){return(a.order||0)-(b.order||0)||(a.createdAt||0)-(b.createdAt||0)})}
+/* 參與者改編號或改「對象」時,同步調整出席紀錄(改對象會把出席從原對象移到新對象) */
+async function partReassign(pid,oc,nc,ok,nk,hh){
+  var at=kids('attendances',pid),hm={};kids('participants',pid).forEach(function(x){hm[String(x.code).toUpperCase()]=x.hh||''});hm[String(nc).toUpperCase()]=hh||'';
+  var hhOf=function(r){var o={};r.forEach(function(c){var h=hm[String(c).toUpperCase()];if(h&&h!=='-')o[h]=1});return Object.keys(o)};
+  for(var i=0;i<at.length;i++){var a=at[i],r=a.roster||[];if(r.indexOf(oc)<0)continue;
+    if(a.kind!==ok||nk===ok){await saveDoc('attendances',a.id,{roster:r.map(function(c){return c===oc?nc:c})});continue}
+    var nr=r.filter(function(c){return c!==oc});
+    if(nr.length)await saveDoc('attendances',a.id,{roster:nr,hhRoster:hhOf(nr),times:nr.length,hhTimes:hhOf(nr).length});else await delDoc('attendances',a.id);
+    var tg=at.filter(function(b){return b.eventId===a.eventId&&b.kind===nk})[0];
+    if(tg){var tr=(tg.roster||[]).slice(),manual=!tr.length;if(tr.indexOf(nc)<0)tr.push(nc);await saveDoc('attendances',tg.id,{roster:tr,hhRoster:hhOf(tr),times:manual?(Number(tg.times)||0)+1:tr.length,hhTimes:hhOf(tr).length})}
+    else await saveDoc('attendances',null,{projectId:pid,eventId:a.eventId,kind:nk,roster:[nc],hhRoster:hhOf([nc]),times:1,hhTimes:hhOf([nc]).length})}}
+function rkOpen(){
+  var ps=partsSorted(V.pid);if(!ps.length){toast('尚未建立名冊');return}
+  document.getElementById('layer').innerHTML='<div class="ov"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><header id="mt">批次改對象(例如把手足從社區童分出來)</header><div style="padding:1rem 1.1rem;display:grid;gap:.8rem"><div class="note info" style="margin:0">勾選要改的參與者,系統會同步把他們已登記的出席紀錄移到新的對象。</div><div class="fld"><label for="rkk">改成</label><select id="rkk">'+KINDS.map(function(k){return'<option'+(k==='手足'?' selected':'')+'>'+esc(k)+'</option>'}).join('')+'</select></div><div class="multi" id="rkl">'+ps.map(function(x){return'<label><input type="checkbox" value="'+esc(x.id)+'">'+esc(x.code)+'｜'+esc(x.kind)+(x.note?'｜'+esc(x.note):'')+'</label>'}).join('')+'</div><div class="err" id="rkerr" role="alert"></div><div class="foot"><button type="button" class="btn" data-a="mclose">取消</button><button type="button" class="btn pri" data-a="rkSave" id="rksave">儲存</button></div></div></div></div>';
+  modalOpen=true}
+async function rkSave(){
+  var nk=document.getElementById('rkk').value,ids=[];document.querySelectorAll('#rkl input:checked').forEach(function(i){ids.push(i.value)});
+  var err=document.getElementById('rkerr');if(!ids.length){err.textContent='請至少勾選一位。';return}
+  var b=document.getElementById('rksave');b.disabled=true;var n=0;
+  try{for(var i=0;i<ids.length;i++){var x=S.participants.get(ids[i]);if(!x||x.kind===nk)continue;var ok=x.kind;await saveDoc('participants',x.id,{kind:nk});await partReassign(V.pid,x.code,x.code,ok,nk,x.hh||'');n++}
+    closeModal();toast('已將 '+n+' 位改為「'+nk+'」');sched()}catch(e){b.disabled=false;err.textContent='儲存失敗,請再試一次。'}}
 function partStats(pid){var evs={},last={},tot={};kids('attendances',pid).forEach(function(a){tot[a.eventId]=1;var e=S.events.get(a.eventId);(a.roster||[]).forEach(function(cd){(evs[cd]=evs[cd]||{})[a.eventId]=1;if(e&&e.date&&(!last[cd]||e.date>last[cd]))last[cd]=e.date})});return{evs:evs,last:last,N:Object.keys(tot).length}}
 function phU(x){return typeof x==='string'?x:(x&&x.u)||''}
 function phC(x){return typeof x==='string'?'':(x&&x.c)||''}
@@ -1290,7 +1333,7 @@ function eventTab(p,c){
     return'<tr><td class="act" style="text-align:left">'+(canWrite?'<span class="mvb"><button class="btn sm" data-a="pmove" data-id="'+x.id+'" data-dir="-1" aria-label="上移"'+(i===0?' disabled':'')+'>↑</button><button class="btn sm" data-a="pmove" data-id="'+x.id+'" data-dir="1" aria-label="下移"'+(i===ps.length-1?' disabled':'')+'>↓</button></span>':'')+'</td><td><b>'+esc(x.code)+'</b></td><td>'+esc(x.kind)+'</td><td>'+esc(x.hh||'')+'</td><td>'+esc(x.note||'')+'</td><td class="n">'+n+'</td><td class="n">'+(ST.N?r+'%':'—')+'</td><td>'+esc((ST.last[x.code]||'').replace(/-/g,'/'))+'</td><td class="act">'+rowBtns('participant',x.id)+'</td></tr>'});
   var hi=0,mid=0,lo=0,zero=0;ps.forEach(function(x){var n=Object.keys(ST.evs[x.code]||{}).length,r=ST.N?n/ST.N:0;if(!n)zero++;else if(r>=.8)hi++;else if(r>=.4)mid++;else lo++});
   var summary=ps.length&&ST.N?'<div class="note info" style="margin:.6rem .9rem">出席分析(已登記出席的 '+ST.N+' 場):名冊 '+ps.length+' 人、'+hhList(p.id).length+' 戶。參與率 80% 以上 <b>'+hi+'</b> 人、40–79% <b>'+mid+'</b> 人、40% 以下 <b>'+lo+'</b> 人、尚未出席 <b>'+zero+'</b> 人。</div>':'';
-  var roster=sec('參與者名冊與出席分析',(canWrite?'<button class="btn sm" data-a="rosterSort">依編號重排</button>':'')+impBtn('participant')+addBtn('participant','新增參與者'),
+  var roster=sec('參與者名冊與出席分析',(canWrite?'<button class="btn sm" data-a="rosterSort">依編號重排</button><button class="btn sm" data-a="rkOpen">批次改對象</button>':'')+impBtn('participant')+addBtn('participant','新增參與者'),
     summary+table(['順序','編號','對象','家庭代號(選填)','備註','#參與場次','#參與率','最近出席',''],prow,'','尚未建立名冊。個案填個案編號,手足、社區童填去姓氏的名,可一次貼上多位;用 ↑↓ 調整順序。')
     +'<p class="hint" style="padding:.5rem .9rem">編號/稱呼由社工自行填寫(個案用個案編號;手足、社區童用去姓氏的名),請勿填完整姓名、身分證字號或聯絡方式。順序可用 ↑↓ 調整,出席登記時依這個順序列出。</p>',1);
   var evSec=sec('活動場次與人次追蹤',impBtn('event')+addBtn('event','新增場次'),evs.length?evs.join(''):'<p class="hint">尚未排定活動場次。同類型的場次可在新增後用「複製」一次建立多場。</p>',evs.length?1:0);
@@ -1343,7 +1386,7 @@ function expTab(p,c){
   var cr=groups.map(function(g){var act=g.items.filter(isActive);
     return'<tr><th colspan="8" style="text-align:left;background:var(--accent-soft);color:var(--fg)">'+(g.m?esc(monthFull(p.id,g.m))+' 保留申請':'未指定月份')+'　保留中小計 $'+money(sum(act,'amount'))+(g.items.length>act.length?'(累計 $'+money(sum(g.items,'amount'))+')':'')+'</th></tr>'
      +by(g.items,'createdAt').map(function(x){var b=S.budgets.get(x.budgetId),a=isActive(x);
-       return'<tr><td>'+esc(b?(b.cat?b.cat+'｜':'')+b.month+' '+b.item:monthFull(x.projectId,fm(x))+' 計畫書經費剩餘')+'</td><td class="n">'+money(x.amount)+'</td><td>'+esc(monthFull(x.projectId,x.toMonth))+'</td><td><span class="pill '+(a?(isDue(x)?'bad':'wait'):'draft')+'">'+(a?(isDue(x)?'保留中・已到期':'保留中'):'已解除')+'</span></td><td class="rest">'+esc(x.reason)+'</td><td>'+fdate(x.createdAt)+'</td><td>'+(a?'':fdate(x.resolvedAt)+' '+esc(x.resolvedNote||''))+'</td><td class="act">'+(canWrite&&a?'<button class="btn sm" data-a="release" data-id="'+x.id+'">解除保留</button> ':'')+rowBtns('carryover',x.id)+'</td></tr>'}).join('')}).join('');
+       return'<tr><td>'+esc(b?(b.cat?b.cat+'｜':'')+b.month+' '+b.item:monthFull(x.projectId,fm(x))+' 計畫書經費剩餘')+'</td><td class="n">'+money(x.amount)+'</td><td>'+esc(monthFull(x.projectId,x.toMonth))+'</td><td><span class="pill '+(a?(isDue(x)?'bad':'wait'):'draft')+'">'+(a?(isDue(x)?'保留中・已到期':'保留中'):'已解除')+'</span></td><td class="rest">'+esc(x.reason)+'</td><td>'+fdate(x.createdAt)+'</td><td>'+(a?'':(x.resolvedDate?esc(x.resolvedDate.replace(/-/g,'/')):fdate(x.resolvedAt))+' '+esc(x.resolvedNote||''))+'</td><td class="act">'+(canWrite&&a?'<button class="btn sm" data-a="release" data-id="'+x.id+'">解除保留</button> ':'')+rowBtns('carryover',x.id)+'</td></tr>'}).join('')}).join('');
   var s1=sec('經費實際核銷(依核銷日期的月份分組)',(canWrite?'<button class="btn sm" data-a="expImport">匯入核銷明細</button>':'')+'<button class="btn sm" data-a="expExport">匯出核銷明細表</button>'+addBtn('expenditure','新增核銷'),table(['核銷日期','扣抵項目','場次','#金額','憑證號','會計科目','差異說明',''],rows,
     '<tr><td colspan="3">已核銷合計</td><td class="n">'+money(c.spent)+'</td><td colspan="4">'+(kids('expenditures',p.id).some(function(x){return!x.budgetId})?'含未列入預算的新增項目 $'+money(sum(kids('expenditures',p.id).filter(function(x){return!x.budgetId}),'amount')):'')+'</td></tr>','尚無核銷紀錄'),1);
   var s2=sec('經費保留/展延單(依保留所屬月份)',addBtn('carryover','新增保留/展延'),cr?'<div class="tw"><table><thead><tr><th>保留內容</th><th class="n">金額</th><th>延至</th><th>狀態</th><th>原因說明</th><th>建立日</th><th>解除</th><th></th></tr></thead><tbody>'+cr+'</tbody><tfoot><tr><td>保留中總計(方案層標記)</td><td class="n">'+money(c.held)+'</td><td colspan="6"></td></tr></tfoot></table></div>':'<p class="hint" style="padding:.8rem .9rem">尚無保留或展延。申請時選擇是哪個月份的計畫書經費剩餘、要延到哪個月,填金額與原因即可。</p>',1);
@@ -1508,12 +1551,13 @@ function bvViewOpen(id){
     +'<div class="foot"><button type="button" class="btn pri" data-a="mclose">關閉</button></div></div></div></div>';modalOpen=true}
 function versionsOf(pid){var r=[];S.poaVersions.forEach(function(v){if(v.planId===pid)r.push(v)});return r.sort(function(a,b){return a.ver-b.ver||(a.createdAt||0)-(b.createdAt||0)})}
 function cellMap(lines){var m={};(lines||[]).forEach(function(l){var k=l.c+SEP+l.m;m[k]=Math.round(((m[k]||0)+(Number(l.a)||0))*100)/100});return m}
-function projByCode(code,center){var bd=poaBinds(center)[code];if(bd&&S.projects.get(bd))return S.projects.get(bd);var r=null;S.projects.forEach(function(p){if(p.code===code&&(!center||p.center===center))r=p});return r}
+function projByCode(code,center){var bd=poaBinds(center)[code];if(bd&&S.projects.get(bd))return S.projects.get(bd);var r=null;S.projects.forEach(function(p){if(pHas(p,code)&&(!center||p.center===center))r=p});return r}
 function codeName(code,v){var n=v&&v.names&&v.names[code];if(n)return n;var p=projByCode(code);return p?p.name:''}
 function poaStats(center){
   var pl={},sp={};
-  S.budgets.forEach(function(b){var pr=S.projects.get(b.projectId);if(!pr||pr.center!==center)return;var cd=poaCodeFor(pr);if(!cd)return;var k=cd+SEP+b.month;pl[k]=(pl[k]||0)+(Number(b.total)||0)});
-  S.expenditures.forEach(function(e){var b=S.budgets.get(e.budgetId);var pr=S.projects.get(e.projectId);if(!b&&!noPlanOf(pr))return;if(!pr||pr.center!==center)return;var cd=poaCodeFor(pr);if(!cd)return;var mo=b?(e.useMonth||b.month):(e.useMonth||(e.date?(+e.date.slice(5,7))+'月':''));if(!mo)return;var k=cd+SEP+mo;sp[k]=(sp[k]||0)+(Number(e.amount)||0)});
+  var cc={},csOf=function(pr){return cc[pr.id]||(cc[pr.id]=poaCodesFor(pr))};
+  S.budgets.forEach(function(b){var pr=S.projects.get(b.projectId);if(!pr||pr.center!==center)return;var cd=poaCodeOf(pr,b,csOf(pr));if(!cd)return;var k=cd+SEP+b.month;pl[k]=(pl[k]||0)+(Number(b.total)||0)});
+  S.expenditures.forEach(function(e){var b=S.budgets.get(e.budgetId);var pr=S.projects.get(e.projectId);if(!b&&!noPlanOf(pr))return;if(!pr||pr.center!==center)return;var cd=poaCodeOf(pr,b||e,csOf(pr));if(!cd)return;var mo=b?(e.useMonth||b.month):(e.useMonth||(e.date?(+e.date.slice(5,7))+'月':''));if(!mo)return;var k=cd+SEP+mo;sp[k]=(sp[k]||0)+(Number(e.amount)||0)});
   return{plan:pl,spent:sp};
 }
 function sumMap(m){var t=0;Object.keys(m).forEach(function(k){t+=m[k]});return Math.round(t*100)/100}
@@ -1526,7 +1570,7 @@ function asgSlots(v,code){
   if(v.assign&&v.assign[code]){var ch=v.assign[code];var b0=ch.length?ch[ch.length-1].pid||'':'';return[{chain:ch,bind:b0,amt:amt(b0)}]}
   var r=[],b=v.binds&&v.binds[code];if(b)r.push({chain:[],bind:b,amt:amt(b)});((v.more&&v.more[code])||[]).forEach(function(id){r.push({chain:[],bind:id,amt:amt(id)})});return r}
 function poaSlotFields(sls){var cur=sls.map(function(ch){return ch.length?ch[ch.length-1].pid:''}).filter(Boolean),pr=[];sls.forEach(function(ch){ch.slice(0,-1).forEach(function(a){if(a.pid&&pr.indexOf(a.pid)<0)pr.push(a.pid)})});return{bind:cur[0]||'',more:cur.slice(1),prior:pr}}
-function projsOfCode(code,center){var r=[];S.projects.forEach(function(x){if(x.center===center&&poaCodeFor(x)===code)r.push(x)});return r.sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
+function projsOfCode(code,center){var r=[];S.projects.forEach(function(x){if(x.center===center&&poaCodesFor(x).indexOf(code)>=0)r.push(x)});return r.sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
 function asgHtml(v,code){
   var ss=asgSlots(v,code);
   if(!ss.length)return'<br><small><span class="pill wait">未派發</span></small>';
@@ -1561,7 +1605,7 @@ function poaView(){
   if(Math.abs(lt-bt)>0.005)h+='<div class="note bad">生效版本合計 $'+money(lt)+' 與'+((xf.out||xf.inn)?'調整後年度基準':'原始 POA')+' $'+money(bt)+' 不符,請新增異動版本修正。</div>';
   if(xf.out||xf.inn)h+='<div class="note info">此版本含方案費用轉移:'+esc(xferText(latest))+'。調整後年度基準 = 原始 POA $'+money(plan.total)+' − 轉出 $'+money(xf.out)+' + 轉入 $'+money(xf.inn)+' = $'+money(bt)+'。</div>';
   if(over.length)h+='<div class="note bad">已核銷超過登記額:'+esc(over.slice(0,5).map(lab).join('、'))+(over.length>5?' 等 '+over.length+' 項':'')+'。請新增異動版本調整。</div>';
-  var unb=[];S.projects.forEach(function(x){if(x.center!==plan.center)return;var cd=poaCodeFor(x);if(!cd||!Object.keys(L).some(function(k){return k.split(SEP)[0]===cd}))unb.push(x)});
+  var unb=[];S.projects.forEach(function(x){if(x.center!==plan.center)return;var cs=poaCodesFor(x);if(!cs.length||!cs.some(function(cd){return Object.keys(L).some(function(k){return k.split(SEP)[0]===cd})}))unb.push(x)});
   if(unb.length)h+='<div class="note warn">以下'+(TEAMV?'':'「我的方案」')+'方案尚未綁定到任何 POA 列,經費無法比對:'+esc(unb.slice(0,6).map(function(x){return x.name+'('+(x.code||'無編碼')+')'}).join('、'))+(unb.length>6?' 等 '+unb.length+' 個':'')+'。請按「修改目前版本」,在對應 POA 列的選單中綁定方案。</div>';
   if(planT>bt+0.005)h+='<div class="note bad">各方案計畫書經費合計 $'+money(planT)+',已超過年度 POA '+((xf.out||xf.inn)?'調整後基準':'總額')+' $'+money(bt)+'。</div>';
   var vl=vs.slice().reverse().map(function(v){var d=0,pv=vs[vs.indexOf(v)-1];if(pv){var a=cellMap(v.lines),b=cellMap(pv.lines),ks={};Object.keys(a).concat(Object.keys(b)).forEach(function(k){ks[k]=1});Object.keys(ks).forEach(function(k){if((a[k]||0)!==(b[k]||0))d++})}
@@ -1584,7 +1628,7 @@ function poaView(){
     var mcells=MONTHS.map(function(m){var a=lm[m],p=pm[m];return'<td class="n'+(a||p?'':' z')+(p>a+.005?' over':'')+'">'+(a?'<b>'+money(a)+'</b>':'—')+(p?'<br><small>計 '+money(p)+'</small>':'')+'</td>'}).join('');
     srows.push('<tr'+(kids2.length?' style="background:rgba(127,127,127,.16)"':'')+'><td><b style="font-size:1.05em">'+esc(code)+'</b></td><td>'+esc(codeName(code,latest))+(kids2.length?'':(TEAMV?asgHtml(latest,code):'')+(ps.length?'<br><small>'+(ps.length>1?'<span class="pill run">共 '+ps.length+' 個方案</span> 登記額 = 各方案計畫書經費合計':(sls.length?'<span class="pill run">已綁定</span> ':'<span class="pill wait">依編碼比對</span> ')+esc(ps.map(function(x){return x.name}).join('、')))+'</small>':''))+'</td><td>'+(kids2.length?'':'<small class="rem">'+esc((latest.notes&&latest.notes[code])||'')+'</small>')+'</td><td class="n">'+money(al)+'</td><td class="n">'+(ps.length?money(pl):'—')+'</td><td class="n">'+(ps.length?money(Math.round((al-pl)*100)/100):'—')+'</td><td class="n">'+money(sp)+'</td><td class="n">'+pct(sp,al)+'%</td>'+mcells+'<td>'+stt+'</td><td class="act">'+(kids2.length?'':btns)+(ps.length&&ps.length===1&&!kids2.length?' '+openBtn(ps[0]):'')+'</td></tr>');
     kids2.forEach(function(k){var x=k.x,own={},ot=0,os=0,aa=k.aa;
-      if(x){S.budgets.forEach(function(b){if(b.projectId===x.id){own[b.month]=(own[b.month]||0)+(Number(b.total)||0);ot+=Number(b.total)||0}});S.expenditures.forEach(function(e){if(e.projectId===x.id)os+=Number(e.amount)||0})}
+      if(x){var xcs=poaCodesFor(x);S.budgets.forEach(function(b){if(b.projectId===x.id&&poaCodeOf(x,b,xcs)===code){own[b.month]=(own[b.month]||0)+(Number(b.total)||0);ot+=Number(b.total)||0}});S.expenditures.forEach(function(e){if(e.projectId===x.id&&poaCodeOf(x,S.budgets.get(e.budgetId)||e,xcs)===code)os+=Number(e.amount)||0})}
       var npk=npc||(x&&noPlanOf(x)),ks=npk?((x&&os>aa+.005)?'<span class="pill bad">核銷超過登記額</span>':'<span class="pill info">該案無須計畫書</span>'):!x?'<span class="pill wait">尚未綁定方案</span>':os>aa+.005?'<span class="pill bad">核銷超過登記額</span>':ot>aa+.005?'<span class="pill bad">計畫書超過登記額</span>':'<span class="pill run">正常</span>';
       srows.push('<tr style="background:rgba(127,127,127,.07)"><td></td><td>└ '+esc(k.name||'(未填名稱)')+(TEAMV?'<br><small>'+(k.sl&&k.sl.chain&&k.sl.chain.some(function(a){return a.name})?'承辦:'+k.sl.chain.map(function(a){return esc(a.name||'?')+(a.left?'<span class="rem">(離職/已交接)</span>':'')}).join(' → '):x?'承辦:'+esc(supOwner(x)):'<span class="pill wait">未派發</span>')+'</small>':'')+(k.est?' <span class="pill wait">暫平分</span>':'')+'</td><td><small class="rem">'+esc(k.note||'')+'</small></td><td class="n">'+money(aa)+'</td><td class="n">'+(x?money(Math.round(ot*100)/100):'—')+'</td><td class="n">'+(x?money(Math.round((aa-ot)*100)/100):'—')+'</td><td class="n">'+(x?money(Math.round(os*100)/100):'—')+'</td><td class="n">'+(x?pct(os,aa)+'%':'—')+'</td>'+MONTHS.map(function(m){var v=k.vals?(k.vals[m]||0):0,p=own[m]||0;return'<td class="n'+(v||p?'':' z')+(k.vals&&p>v+.005?' over':'')+'">'+(k.vals?(v?'<b>'+money(v)+'</b>':'—')+(p?'<br><small>計 '+money(Math.round(p*100)/100)+'</small>':''):(p?'<small>計</small> '+money(Math.round(p*100)/100):'—'))+'</td>'}).join('')+'<td>'+ks+'</td><td class="act">'+(TEAMV&&canWrite&&al>0?'<button class="btn sm" data-a="poaHandover" data-code="'+esc(code)+'" data-slot="'+(k.si>=0?k.si:sls.length)+'"'+(k.item>=0?' data-item="'+k.item+'"':'')+'>'+(k.sl&&k.sl.chain&&k.sl.chain.length?'交接/換人':'派發')+'</button> ':'')+(x?openBtn(x):'')+'</td></tr>')})});
   var head='<th>方案</th>'+MONTHS.map(function(m){return'<th class="n">'+m+'</th>'}).join('')+'<th class="n">全年</th>';
@@ -1643,12 +1687,13 @@ function openPoaEditor(mode,plan){
         return poaRow(cd,it.name||'',vv,sl2.length?sl2:[{chain:[],bind:'',amt:''}],{note:it.note||''})}).join('')}
     var v={};MONTHS.forEach(function(m){v[m]=bm[cd+SEP+m]});
     if(mode==='new'){var pr=projByCode(cd,center);if(pr&&Number(pr.poa)>0)v[pr.month]=Number(pr.poa)}
-    var sl=asgSlots(base,cd);if(!sl.length){S.projects.forEach(function(x){if(x.center===center&&x.code===cd&&sl.length<3)sl.push({chain:[],bind:x.id})})}
+    var sl=asgSlots(base,cd);if(!sl.length){S.projects.forEach(function(x){if(x.center===center&&pHas(x,cd)&&sl.length<3)sl.push({chain:[],bind:x.id})})}
     return poaRow(cd,codeName(cd,base),v,sl.length?sl:undefined,{note:(base&&base.notes&&base.notes[cd])||''})}).join('');
   if(mode==='new'||!codes.length)rows+=poaRow('','',{});
   var title=mode==='new'?'建立年度 POA(原始版本)':mode==='edit0'?'修改目前版本(新增/調整)':'新增經費異動版本(整年度重新登記)';
   var top='';
   if(mode==='new')top='<div class="two"><div class="fld"><label for="pcen">執行中心 <i>*</i></label><input type="text" id="pcen" list="dl_pcen" value="'+esc(center)+'"><datalist id="dl_pcen">'+Object.keys(centers).map(function(c){return'<option value="'+esc(c)+'">'}).join('')+'</datalist></div><div class="fld"><label for="pfy">年度</label><input type="text" id="pfy" value="'+curFY()+'"><div class="help">10月至隔年9月</div></div></div>';
+  if(mode==='new')top+='<div class="note info">這裡建立的是<b>版本 0(原始 POA)</b>:請照<b>原始核定金額</b>登記。若這些方案已有核銷、而且原始金額低於已核銷金額,儲存時系統只會提醒、不會阻擋;儲存後再按「新增經費異動版本」建立 V1,把金額調到足以涵蓋已核銷即可。</div>';
   if(mode==='edit0'&&plan)top+='<div class="note info">直接在目前生效版本 v'+latest.ver+' 上新增方案列或調整金額,<b>不會產生新版本</b>,也不用重新登打。若這是正式的經費異動、需要留下紀錄,請改用「新增經費異動版本」。</div>';
   var showX=false;
   if(mode!=='memo')top+='<div class="fld"><label for="pt">原始 POA 年度總額(元) <i>*</i></label><input type="number" id="pt" min="0" step="any" value="'+(plan?plan.total:'')+'"><div class="help">原始核定的中心年度總額。方案費用在社工之間轉移不影響總額,只要在「登記狀況」用「交接/換人」調整承辦即可。</div></div>';
@@ -1667,7 +1712,7 @@ function openPoaEditor(mode,plan){
     var cell=t.closest('td'),sl=t.closest('.slot');
     var rf=function(sl,sel){var as=sl.querySelector('.pasg'),bs=sl.querySelector('.pbind');bs.innerHTML=poaBindOpts(sel||'',as.value);bs.value=sel&&bs.querySelector('option[value="'+sel+'"]')?sel:''};
     if(t.classList.contains('pc')){var pr=projByCode(t.value.trim(),window.__poaCenter),nm=cell.querySelector('.pnm'),s0=cell.querySelector('.slot');if(pr&&nm&&!nm.value)nm.value=pr.name;if(pr&&s0){var as=s0.querySelector('.pasg'),bs=s0.querySelector('.pbind');if(!as.value&&pr.owner&&TM.users[pr.owner]){as.value=pr.owner;rf(s0,pr.id)}else if(!bs.value)bs.value=pr.id}}
-    if(sl&&t.classList.contains('pasg')){var code=cell.querySelector('.pc').value.trim(),m=null;if(t.value)S.projects.forEach(function(x){if(x.owner===t.value&&x.center===window.__poaCenter&&code&&x.code===code&&!m)m=x});rf(sl,m?m.id:'')}
+    if(sl&&t.classList.contains('pasg')){var code=cell.querySelector('.pc').value.trim(),m=null;if(t.value)S.projects.forEach(function(x){if(x.owner===t.value&&x.center===window.__poaCenter&&code&&pHas(x,code)&&!m)m=x});rf(sl,m?m.id:'')}
     if(sl&&t.classList.contains('pbind')){var pj=S.projects.get(t.value),pc=cell.querySelector('.pc'),pn=cell.querySelector('.pnm'),as2=sl.querySelector('.pasg');if(pj){if(!pc.value.trim())pc.value=pj.code||'';if(!pn.value.trim())pn.value=pj.name||'';if(!as2.value&&pj.owner&&TM.users[pj.owner])as2.value=pj.owner}}
     poaRecalc()})};poaRecalc();
 }
@@ -1714,7 +1759,7 @@ async function poaFile(f){
   [].slice.call(tb.querySelectorAll('tr')).forEach(function(tr){var c=tr.querySelector('.pc').value.trim();if(imp[c]){tr.remove();if(imp[c]===1){imp[c]=2;upd++}}});
   var usedP={};[].slice.call(tb.querySelectorAll('.pbind')).forEach(function(x){if(x.value)usedP[x.value]=1});
   var perCode={};r.items.forEach(function(it){perCode[it.code]=(perCode[it.code]||0)+1});
-  r.items.forEach(function(it){var m=null,cand=[];S.projects.forEach(function(x){if(x.center===window.__poaCenter&&x.code===it.code&&!usedP[x.id])cand.push(x)});
+  r.items.forEach(function(it){var m=null,cand=[];S.projects.forEach(function(x){if(x.center===window.__poaCenter&&pHas(x,it.code)&&!usedP[x.id])cand.push(x)});
     cand.forEach(function(x){if(!m&&it.name&&String(x.name||'').trim()===it.name)m=x});
     if(!m&&perCode[it.code]===1&&cand.length===1)m=cand[0];
     if(m)usedP[m.id]=1;else if(perCode[it.code]>1)unm.push(it.code+' '+(it.name||'未填名稱'));
@@ -1737,7 +1782,7 @@ async function poaSave(){
     if(c&&any){if(nm&&!names[c])names[c]=nm;var sls=[],al={},bvs=[];
       r.querySelectorAll('.slot').forEach(function(sl){if(msg)return;var uv=sl.querySelector('.pasg').value,bv=sl.querySelector('.pbind').value,ch=[];try{ch=JSON.parse(sl.dataset.chain||'[]')}catch(x){ch=[]}
         if(!uv&&bv){var pj0=S.projects.get(bv);if(pj0&&pj0.owner&&TM.users[pj0.owner])uv=pj0.owner}
-        if(bv){if(bseen[bv]){var bp=S.projects.get(bv);msg='方案「'+(bp?bp.name:bv)+'」被綁定在兩處,請只綁定一次。';return}bseen[bv]=1}
+        if(bv){if(bseen[bv+SEP+c]){var bp=S.projects.get(bv);msg='方案「'+(bp?bp.name:bv)+'」在事工編碼「'+c+'」下被綁定了兩次,請只綁定一次(同一方案可綁定到不同編碼)。';return}bseen[bv+SEP+c]=1}
         var pav=Math.round((Number(sl.querySelector('.pamt').value)||0)*100)/100;if(pav<0){msg='方案分配額不可為負數。';return}
         if(bv)bvs.push(bv);if(pav>0){if(!bv){msg='「'+c+'」有填分配額的方案,請先綁定方案。';return}al[bv]=pav}
         if(uv){var lu=ch.length?ch[ch.length-1]:null,uo=TM.users[uv],un=(uo&&uo.name)||(lu&&lu.uid===uv?lu.name:'');
@@ -1772,7 +1817,12 @@ async function poaSave(){
   if(Math.abs(total-adj)>0.005){err.textContent='全年登記合計 $'+money(total)+' 與'+(xfer&&(xfer.out||xfer['in'])?'調整後年度基準 $'+money(adj)+'(原始 $'+money(target)+' − 轉出 $'+money(xfer.out)+' + 轉入 $'+money(xfer['in'])+')':'原始 POA $'+money(target))+' 不同(差 $'+money(Math.abs(total-adj))+'),必須相同才能儲存。';return}
   var st=poaStats(center),nm2=cellMap(lines),bad=[];
   Object.keys(st.spent).forEach(function(k){if((nm2[k]||0)<st.spent[k]-0.005){var a=k.split(SEP);bad.push(a[0]+' '+(names[a[0]]||codeName(a[0],null))+'｜'+a[1]+'(已核銷 $'+money(st.spent[k])+')')}});
-  if(bad.length){err.textContent='以下方案/月份的登記額低於已核銷金額,請調高:'+bad.slice(0,4).join('、')+(bad.length>4?' 等 '+bad.length+' 項':'');return}
+  if(bad.length){
+    var badTxt=bad.slice(0,4).join('、')+(bad.length>4?' 等 '+bad.length+' 項':'');
+    if(mode==='memo'){err.textContent='以下方案/月份的登記額低於已核銷金額,請調高:'+badTxt;return}
+    /* 建立原始版本(版0)/修改目前版本:允許登記額暫時低於已核銷(例如原版本已被刪除、核銷已發生),
+       確認後仍可儲存;之後再用「新增經費異動版本」(V1)調高到足以涵蓋已核銷金額。 */
+    if(!window.confirm('提醒:以下方案/月份的登記額低於已核銷金額:\n'+badTxt+'\n\n'+(mode==='new'?'這是在還原「原始版本」,可以先照原始 POA 金額儲存;儲存後請再按「新增經費異動版本」建立 V1,把這些月份調高到至少等於已核銷金額。':'儲存後請記得用「新增經費異動版本」調整這些月份。')+'\n\n仍要儲存嗎?'))return}
   var reason='',appr='',date=today();
   if(mode==='memo'){
     reason=document.getElementById('preason').value.trim();appr=document.getElementById('pappr').value.trim();date=document.getElementById('pdate').value||today();
@@ -1791,7 +1841,7 @@ async function poaSave(){
 
 
 /* ---------- CSV import ---------- */
-var IMP={"project": {"label": "方案(計畫書基本資料)", "file": "匯入範本_方案.csv", "cols": [{"h": "事工編碼", "k": "code", "t": "text", "req": 1}, {"h": "方案名稱", "k": "name", "t": "text", "req": 1}, {"h": "執行中心", "k": "center", "t": "text", "req": 1}, {"h": "年度", "k": "fy", "t": "sel", "opts": "FYS", "def": "FY27"}, {"h": "計畫月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "依據SDGs", "k": "sdgs", "t": "sdg"}, {"h": "CWBO", "k": "cwbo", "t": "list"}, {"h": "服務策略", "k": "strategy", "t": "list"}, {"h": "需求評估", "k": "need", "t": "text"}, {"h": "執行起日", "k": "startDate", "t": "date"}, {"h": "執行迄日", "k": "endDate", "t": "date"}, {"h": "執行地點", "k": "place", "t": "text"}, {"h": "執行方式及內容", "k": "method", "t": "text"}, {"h": "POA預算(備用)", "k": "poa", "t": "num"}], "sample": [["FY27-001", "週末籃球營", "OO中心", "FY27", "11月", "SDG3、SDG4", "兒童享有健康的生活", "運動與品格教育", "社區兒童缺乏安全的運動空間", "2026-11-01", "2026-11-30", "中心活動室", "分組教學、技巧練習與分組賽", "12000"]], "tips": "多個 SDGs、CWBO、服務策略請用「、」分隔。SDGs 可寫 SDG4、4 或完整名稱。年度為 10 月至隔年 9 月(FY26 = 2025/10–2026/09;FY27 = 2026/10–2027/09)。計畫月份是方案「開始執行」的月份;有填執行起日時,以起日的月份為準,且起日必須落在該年度內。"}, "objective": {"label": "活動目標與評估方法", "file": "匯入範本_活動目標.csv", "cols": [{"h": "序號", "k": "no", "t": "num"}, {"h": "活動目標", "k": "text", "t": "text", "req": 1}, {"h": "評估指標", "k": "indicator", "t": "text"}, {"h": "評估工具", "k": "tool", "t": "text"}, {"h": "頻率", "k": "freq", "t": "text"}], "sample": [["1", "在一個月內讓 80% 的成員學會三步上籃", "達成率 80%", "技巧檢核表", "每次活動"]], "tips": "序號留空會依順序自動編號。"}, "audience": {"label": "參與對象(預期人數)", "file": "匯入範本_參與對象.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "預期人數", "k": "expPeople", "t": "num"}, {"h": "預期人次", "k": "expTimes", "t": "num"}], "sample": [["受助童", "20", "60"], ["社工員", "2", "6"]], "tips": "對象必須是:受助童、受助家長、社區童、社區居民、社工員、志工(實習生)、督導、講師。預期人次留空時以預期人數計。"}, "budget": {"label": "經費預算明細", "file": "匯入範本_預算.csv", "cols": [{"h": "經費類別", "k": "cat", "t": "text"}, {"h": "月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "項次", "k": "no", "t": "num"}, {"h": "項目", "k": "item", "t": "text", "req": 1}, {"h": "單價", "k": "price", "t": "num", "req": 1}, {"h": "數量", "k": "qty", "t": "num", "req": 1}, {"h": "單位", "k": "unit", "t": "text"}, {"h": "說明", "k": "note", "t": "text"}], "sample": [["講座/授課鐘點費", "11月", "1", "講師費", "1000", "6", "小時", ""], ["膳食費", "11月", "2", "點心與飲水", "60", "100", "份", ""]], "tips": "總價由單價 × 數量自動計算。經費類別請與機構科目名稱一致,成果報告會依類別分組。月份可寫 11月 或 11。"}, "event": {"label": "活動場次", "file": "匯入範本_活動場次.csv", "cols": [{"h": "日期", "k": "date", "t": "date", "req": 1}, {"h": "結束日期", "k": "endDate", "t": "date"}, {"h": "開始時間", "k": "start", "t": "time"}, {"h": "結束時間", "k": "end", "t": "time"}, {"h": "活動名稱", "k": "name", "t": "text", "req": 1}, {"h": "預計人數", "k": "plannedPeople", "t": "num"}, {"h": "活動內容", "k": "content", "t": "text"}, {"h": "負責人員", "k": "owner", "t": "text"}, {"h": "地點", "k": "place", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["2026-11-07", "2026-11-09", "14:00", "16:00", "基礎運球與三步上籃", "20", "暖身、運球、三步上籃分組練習", "王小明", "中心活動室", ""], ["2026-11-14", "", "14:00", "16:00", "分組賽", "20", "分組對抗賽", "王小明", "中心活動室", ""]], "tips": "日期格式 2026-11-07。時間格式 14:00。「結束日期」選填,多日活動(營隊)才填。"}, "participant": {"label": "參與者名冊", "file": "匯入範本_參與者名冊.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "編號", "k": "code", "t": "text", "req": 1}, {"h": "家庭代號", "k": "hh", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["受助童", "C10231", "F01", ""], ["受助童", "小明", "F01", "C10231 的手足"], ["社區童", "小華", "", ""]], "tips": "每一列一位參與者。「編號」:個案填個案編號;手足、社區童填去姓氏的名。「家庭代號」選填,同一家庭填相同代號可統計戶數。請勿填完整姓名。"}};
+var IMP={"project": {"label": "方案(計畫書基本資料)", "file": "匯入範本_方案.csv", "cols": [{"h": "事工編碼", "k": "code", "t": "text", "req": 1}, {"h": "方案名稱", "k": "name", "t": "text", "req": 1}, {"h": "執行中心", "k": "center", "t": "text", "req": 1}, {"h": "年度", "k": "fy", "t": "sel", "opts": "FYS", "def": "FY27"}, {"h": "計畫月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "依據SDGs", "k": "sdgs", "t": "sdg"}, {"h": "CWBO", "k": "cwbo", "t": "list"}, {"h": "服務策略", "k": "strategy", "t": "list"}, {"h": "需求評估", "k": "need", "t": "text"}, {"h": "執行起日", "k": "startDate", "t": "date"}, {"h": "執行迄日", "k": "endDate", "t": "date"}, {"h": "執行地點", "k": "place", "t": "text"}, {"h": "執行方式及內容", "k": "method", "t": "text"}, {"h": "POA預算(備用)", "k": "poa", "t": "num"}, {"h": "預計場次", "k": "plannedSessions", "t": "text"}], "sample": [["FY27-001", "週末籃球營", "OO中心", "FY27", "11月", "SDG3、SDG4", "兒童享有健康的生活", "運動與品格教育", "社區兒童缺乏安全的運動空間", "2026-11-01", "2026-11-30", "中心活動室", "分組教學、技巧練習與分組賽", "12000", "4"]], "tips": "多個 SDGs、CWBO、服務策略請用「、」分隔。SDGs 可寫 SDG4、4 或完整名稱。年度為 10 月至隔年 9 月(FY26 = 2025/10–2026/09;FY27 = 2026/10–2027/09)。預計場次填原始計畫書的場次:填「4」算在計畫月份,跨月份請填「10月:4、11月:3」。計畫月份是方案「開始執行」的月份;有填執行起日時,以起日的月份為準,且起日必須落在該年度內。"}, "objective": {"label": "活動目標與評估方法", "file": "匯入範本_活動目標.csv", "cols": [{"h": "序號", "k": "no", "t": "num"}, {"h": "活動目標", "k": "text", "t": "text", "req": 1}, {"h": "評估指標", "k": "indicator", "t": "text"}, {"h": "評估工具", "k": "tool", "t": "text"}, {"h": "頻率", "k": "freq", "t": "text"}], "sample": [["1", "在一個月內讓 80% 的成員學會三步上籃", "達成率 80%", "技巧檢核表", "每次活動"]], "tips": "序號留空會依順序自動編號。"}, "audience": {"label": "參與對象(預期人數)", "file": "匯入範本_參與對象.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "預期人數", "k": "expPeople", "t": "num"}, {"h": "預期人次", "k": "expTimes", "t": "num"}], "sample": [["受助童", "20", "60"], ["社工員", "2", "6"]], "tips": "對象必須是:受助童、手足、受助家長、社區童、社區居民、社工員、志工(實習生)、督導、講師(受助童、手足、受助家長屬於「受助家庭」)。預期人次留空時以預期人數計。"}, "budget": {"label": "經費預算明細", "file": "匯入範本_預算.csv", "cols": [{"h": "經費類別", "k": "cat", "t": "text"}, {"h": "月份", "k": "month", "t": "sel", "req": 1, "opts": "MONTHS"}, {"h": "項次", "k": "no", "t": "num"}, {"h": "項目", "k": "item", "t": "text", "req": 1}, {"h": "單價", "k": "price", "t": "num", "req": 1}, {"h": "數量", "k": "qty", "t": "num", "req": 1}, {"h": "單位", "k": "unit", "t": "text"}, {"h": "說明", "k": "note", "t": "text"}], "sample": [["講座/授課鐘點費", "11月", "1", "講師費", "1000", "6", "小時", ""], ["膳食費", "11月", "2", "點心與飲水", "60", "100", "份", ""]], "tips": "總價由單價 × 數量自動計算。經費類別請與機構科目名稱一致,成果報告會依類別分組。月份可寫 11月 或 11。"}, "event": {"label": "活動場次", "file": "匯入範本_活動場次.csv", "cols": [{"h": "日期", "k": "date", "t": "date", "req": 1}, {"h": "結束日期", "k": "endDate", "t": "date"}, {"h": "開始時間", "k": "start", "t": "time"}, {"h": "結束時間", "k": "end", "t": "time"}, {"h": "活動名稱", "k": "name", "t": "text", "req": 1}, {"h": "預計人數", "k": "plannedPeople", "t": "num"}, {"h": "活動內容", "k": "content", "t": "text"}, {"h": "負責人員", "k": "owner", "t": "text"}, {"h": "地點", "k": "place", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["2026-11-07", "2026-11-09", "14:00", "16:00", "基礎運球與三步上籃", "20", "暖身、運球、三步上籃分組練習", "王小明", "中心活動室", ""], ["2026-11-14", "", "14:00", "16:00", "分組賽", "20", "分組對抗賽", "王小明", "中心活動室", ""]], "tips": "日期格式 2026-11-07。時間格式 14:00。「結束日期」選填,多日活動(營隊)才填。"}, "participant": {"label": "參與者名冊", "file": "匯入範本_參與者名冊.csv", "cols": [{"h": "對象", "k": "kind", "t": "sel", "req": 1, "opts": "KINDS"}, {"h": "編號", "k": "code", "t": "text", "req": 1}, {"h": "家庭代號", "k": "hh", "t": "text"}, {"h": "備註", "k": "note", "t": "text"}], "sample": [["受助童", "C10231", "F01", ""], ["手足", "小明", "F01", "C10231 的手足"], ["社區童", "小華", "", ""]], "tips": "每一列一位參與者。「對象」:個案填「受助童」,其手足填「手足」,家長填「受助家長」(以上都屬受助家庭),社區參與的孩子填「社區童」。「編號」:個案填個案編號;手足、社區童填去姓氏的名。「家庭代號」選填,同一家庭填相同代號可統計戶數。請勿填完整姓名。"}};
 var FYS=FYLIST;IMP.project.cols.forEach(function(c){if(c.k==='fy')c['def']=curFY()});
 function optsOf(n){return n==='KINDS'?KINDS:n==='MONTHS'?MONTHS:n==='FYS'?FYS:null}
 function csvEsc(v){v=String(v==null?'':v);return/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
@@ -2305,7 +2355,7 @@ var A={
  qsave:function(){qSave()},
  qundo:function(d){qUndo(d.id)},
  profile:function(){var cur=S.staff.get(uid)||{};openForm('profile',null,{id:uid,name:myName(),role:cur.role||'社工'})},
- release:async function(d){var x=S.carryovers.get(d.id);if(!x)return;var r=await ask('解除這筆保留(動支或不再保留),金額回到可用餘額。','解除保留',true);if(!r)return;await saveDoc('carryovers',x.id,{status:'已解除',resolvedAt:Date.now(),resolvedNote:r.note});toast('已解除保留')},
+ release:async function(d){var x=S.carryovers.get(d.id);if(!x)return;var r=await ask('解除這筆保留(動支或不再保留),金額回到可用餘額。','解除保留',true);if(!r)return;await saveDoc('carryovers',x.id,{status:'已解除',resolvedAt:Date.now(),resolvedDate:today(),resolvedNote:r.note});toast('已解除保留')},
  poaver:function(d){V.ver=d.id;sched()},
  poametric:function(d){V.metric=d.v;sched()},
  poaplan:function(d){V.planId=d.id;V.ver=null;sched()},
@@ -2545,9 +2595,9 @@ function supView(){
     return h+(TM.err?'<div class="note bad">'+esc(TM.err)+'</div><button class="btn" data-a="supRefresh">再試一次</button>':'<div class="note info" role="status">正在從 Google 雲端整合所有社工的資料,人數與照片多時可能需要十幾秒…</div>');
   }
   if(TM.err)h+='<div class="note bad">'+esc(TM.err)+'(目前顯示的是上一次載入的資料)</div>';
-  var tabs=[['poa','年度 POA'],['dash','中心總覽'],['ana','數據分析'],['mon','月度場次與照片'],['rpt','成果報告下載'],['sec','秘']];
+  var tabs=[['poa','年度 POA'],['dash','中心總覽'],['ana','數據分析'],['rate','執行率分析表'],['mon','月度場次與照片'],['rpt','成果報告下載'],['sec','秘']];
   h+='<div class="tabs nosp" role="tablist">'+tabs.map(function(t){return'<button role="tab" data-a="supsub" data-v="'+t[0]+'" aria-selected="'+(SV.sub===t[0])+'"'+(t[0]==='sec'?' title="登入畫面小驚喜設定" style="font-size:.72rem;padding:.3rem .55rem;opacity:.65"':'')+'>'+t[1]+'</button>'}).join('')+'</div>';
-  return h+withTeam(function(){return SV.sub==='ana'?supAna():SV.sub==='mon'?supMon():SV.sub==='poa'?supPoa():SV.sub==='rpt'?supRpt():SV.sub==='sec'?supSec():supDash()});
+  return h+withTeam(function(){return SV.sub==='ana'?supAna():SV.sub==='rate'?supRate():SV.sub==='mon'?supMon():SV.sub==='poa'?supPoa():SV.sub==='rpt'?supRpt():SV.sub==='sec'?supSec():supDash()});
 }
 function supFilterBar(noWarn){
   var fy={},ce={},ow={};TS.projects.forEach(function(p){fy[p.fy||'FY26']=1;ce[p.center||'']=1;ow[p.owner]=1});
@@ -2638,9 +2688,9 @@ function supAna(){
   h+='<section class="sec"><header>每月活動場次(依活動日期)</header><div class="body"><div class="rem" style="margin-bottom:.4rem"><span style="color:var(--ok)">■</span> 已辦理　<span style="color:var(--info)">■</span> 未辦理　<span style="color:var(--muted)">■</span> 取消</div>'
    +(yms.length?yms.map(function(k){var x=D.ev[k],t=x.done+x.wait+x.cancel,w=function(n){return(emx?n/emx*100:0).toFixed(1)+'%'};
      return'<div class="hb"><span>'+k.replace('-','/')+'</span><span class="trk" role="img" aria-label="'+k+' 已辦理'+x.done+' 未辦理'+x.wait+' 取消'+x.cancel+'" style="display:flex"><i style="position:static;width:'+w(x.done)+';background:var(--ok)"></i><i style="position:static;width:'+w(x.wait)+';background:var(--info)"></i><i style="position:static;width:'+w(x.cancel)+';background:var(--muted)"></i></span><span>'+x.done+' / '+t+' 場</span></div>'}).join(''):'<div class="rem">尚無場次</div>')+'</div></section>';
-  mx=0;KINDS.forEach(function(k){mx=Math.max(mx,D.ek[k],D.ak[k])});
+  var ge=0,ga=0;KGROUP['受助家庭'].forEach(function(k){ge+=D.ek[k]||0;ga+=D.ak[k]||0});mx=Math.max(ge,ga);KINDS.forEach(function(k){mx=Math.max(mx,D.ek[k],D.ak[k])});
   h+='<section class="sec"><header>各對象參與人次(預期 vs 實際)</header><div class="body"><div class="rem" style="margin-bottom:.4rem">淺色為預期人次,深色為實際出席人次。</div>'
-   +KINDS.filter(function(k){return D.ek[k]||D.ak[k]}).map(function(k){return hbar(k,D.ek[k],D.ak[k],mx,D.ak[k]+' / '+D.ek[k]+(D.ek[k]?'('+pct(D.ak[k],D.ek[k])+'%)':''))}).join('')+'</div></section>';
+   +((ge||ga)?hbar('受助家庭合計(受助童、手足、家長)',ge,ga,mx,ga+' / '+ge+(ge?'('+pct(ga,ge)+'%)':'')):'')+KINDS.filter(function(k){return D.ek[k]||D.ak[k]}).map(function(k){return hbar(k,D.ek[k],D.ak[k],mx,D.ak[k]+' / '+D.ek[k]+(D.ek[k]?'('+pct(D.ak[k],D.ek[k])+'%)':''))}).join('')+'</div></section>';
   var by_={};D.rows.forEach(function(r){var k=r.p.owner,x=by_[k]=by_[k]||{rows:[]};x.rows.push(r)});
   var oh=Object.keys(by_).map(function(k){var t=supTotals(by_[k].rows),u=TM.users[k]||{};return{k:k,name:u.name||'(未知同工)',t:t,at:u.at,warn:by_[k].rows.filter(function(r){return r.f.length}).length}}).sort(function(a,b){return a.name>b.name?1:-1});
   h+='<section class="sec"><header>社工彙總</header><div class="body flush"><div class="tw"><table><thead><tr><th>社工</th><th class="n">方案</th><th class="n">預算</th><th class="n">已核銷</th><th>執行率</th><th class="n">場次</th><th class="n">人次達成</th><th class="n">警示方案</th><th>最後同步</th></tr></thead><tbody>'
@@ -2660,6 +2710,156 @@ async function supXlsx(){
   evs.forEach(function(e){var p=TS.projects.get(e.projectId)||{},a=att[e.id];r3.push([evDate(e),supOwner(p),p.center||'',p.name||'',e.name||'',evSt(e),e.place||p.place||'',a?a.times:0,e.phN||0,String(e.summary||'').trim()?'是':'否'])});
   sheets=[{name:'方案進度',widths:[10,12,12,26,7,7,10,11,11,9,11,11,10,10,10,10,11,40],rows:r1},{name:'社工彙總',widths:[12,8,12,12,9,10,10,10,10,11,11],rows:r2},{name:'場次清單',widths:[22,10,12,24,28,8,16,10,8,10],rows:r3}];
   try{await downloads.save({filename:'督導彙整_'+today().replace(/-/g,'')+'.xlsx',data:xlsxBuild(sheets)});toast('已儲存 Excel')}catch(e){if(e&&e.code!=='declined')toast('下載失敗')}
+}
+
+/* ----- 5. 執行率分析表(每月):方案執行率、場次、人數人次、經費保留 ----- */
+var RT_RED=0.8;
+/* 預計場次(原始計畫書):可填「4」(算在計畫月份),或「10月:4、11月:3」(各月份分開) */
+function plannedMap(p){var s=String(p&&p.plannedSessions!=null?p.plannedSessions:'').trim(),m={};if(!s)return m;var any=false;
+  s.split(/[、,，;；\n]+/).forEach(function(x){var r=/^\s*(\d{1,2})\s*月?\s*[:：=]\s*(\d+)/.exec(x);if(r){var k=(+r[1])+'月';m[k]=(m[k]||0)+(+r[2]);any=true}});
+  if(!any){var n=parseInt(s,10);if(!isNaN(n)&&n>0)m[(p&&p.month)||MONTHS[0]]=n}
+  return m}
+function rtYM(fy,m){var d=monthDate(fy,m);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function rtFm(c){var b=S.budgets.get(c.budgetId);return c.fromMonth||(b&&b.month)||''}
+function rtExpMo(p,e){var b=S.budgets.get(e.budgetId);if(!b&&!noPlanOf(p))return null;return b?(e.useMonth||b.month):(e.useMonth||(e.date?(+e.date.slice(5,7))+'月':''))}
+function rtSpentOf(p,cs,code,m){var t=0;S.expenditures.forEach(function(e){if(e.projectId!==p.id)return;var b=S.budgets.get(e.budgetId);if(poaCodeOf(p,b||e,cs)!==code)return;if(rtExpMo(p,e)===m)t+=Number(e.amount)||0});return t}
+/* 當月場次與人數人次:受助家庭(受助童+手足+受助家長)、社區童、社區居民;社工員/志工/督導/講師不計 */
+function rtAct(p,ym){
+  var r={g:0,jp:0,jt:0,lp:0,lt:0,hp:0,ht:0},jp={},lp={},hp={},evOk={};
+  S.events.forEach(function(e){if(e.projectId!==p.id||!e.date||e.date.slice(0,7)!==ym)return;evOk[e.id]=1;if(evSt(e)==='已辦理')r.g++});
+  S.attendances.forEach(function(a){if(a.projectId!==p.id||!evOk[a.eventId])return;var g=kindGroup(a.kind),t=Number(a.times)||0,ro=a.roster||[];
+    if(g==='受助家庭'){r.jt+=t;ro.forEach(function(c){jp[a.kind+'|'+c]=1;hp[a.kind+'|'+c]=1});r.ht+=t}
+    else if(a.kind==='社區童'){r.lt+=t;ro.forEach(function(c){lp[c]=1;hp['社區童|'+c]=1});r.ht+=t}
+    else if(a.kind==='社區居民'){ro.forEach(function(c){hp['社區居民|'+c]=1});r.ht+=t}});
+  r.jp=Object.keys(jp).length;r.lp=Object.keys(lp).length;r.hp=Object.keys(hp).length;return r}
+/* 必須在 withTeam 內呼叫 */
+function rtSel(){
+  var fys={},cs={};S.poaPlans.forEach(function(pl){fys[pl.fy]=1;if(pl.center)cs[pl.center]=1});
+  var fl=Object.keys(fys).sort().reverse(),fy=SV.rtf&&fys[SV.rtf]?SV.rtf:(fys[curFY()]?curFY():fl[0]||curFY());
+  var cm=(new Date().getMonth()+1)+'月',m=SV.rtm&&MONTHS.indexOf(SV.rtm)>=0?SV.rtm:(MONTHS.indexOf(cm)>=0?cm:MONTHS[0]);
+  var cl=Object.keys(cs).sort(),c=SV.rtc&&cs[SV.rtc]?SV.rtc:'';
+  return{fy:fy,m:m,c:c,fys:fl,cs:cl}}
+function rtNoteKey(r){return r.fy+'|'+r.m+'|'+r.code+'|'+(r.pid||'')+'|'+(r.name||'')}
+function rtNotes(){if(SV.rnote)return SV.rnote;var o={};try{o=JSON.parse(localStorage.getItem('rtNotes')||'{}')||{}}catch(e){}SV.rnote=o;return o}
+function rtNoteOf(r){var n=rtNotes(),k=rtNoteKey(r);return n[k]!=null?n[k]:r.auto}
+function rtBuild(fy,m,center){
+  var rows=[],resv=[],idx=MONTHS.indexOf(m),ym=rtYM(fy,m),centers={},usedAct={},usedSp={};
+  S.poaPlans.forEach(function(plan){
+    if(plan.fy!==fy||(center&&plan.center!==center))return;
+    var vs=versionsOf(plan.id),l=vs[vs.length-1];if(!l)return;centers[plan.center]=1;
+    var L=cellMap(l.lines),st=poaStats(plan.center),order=[];
+    (l.lines||[]).forEach(function(x){if(order.indexOf(x.c)<0)order.push(x.c)});
+    codesOfMaps(L,st.plan,st.spent).forEach(function(c){if(order.indexOf(c)<0)order.push(c)});
+    order.forEach(function(code){
+      var base=L[code+SEP+m]||0,ps=projsOfCode(code,plan.center),its=(l.items||[]).filter(function(i){return i.c===code}),spl=poaSplit(l,code,plan.center,null),asl=asgSlots(l,code),ks=[];
+      if(its.length>1)its.forEach(function(it){var pid='';(it.slotIdx||[]).forEach(function(i){if(asl[i]&&asl[i].bind)pid=asl[i].bind});ks.push({name:it.name,p:pid?S.projects.get(pid):null,base:Number((it.vals||{})[m])||0})});
+      else if(spl.split)ps.filter(function(x){return spl.map[x.id]!=null}).forEach(function(x){ks.push({name:x.name,p:x,base:spl.total?Math.round(base*spl.map[x.id]/spl.total*100)/100:0})});
+      var list=ks.length?ks:[{name:codeName(code,l),p:ps.length===1?ps[0]:null,base:base,single:true}];
+      list.forEach(function(k){
+        var p=k.p,cs=p?poaCodesFor(p):[],own=p&&cs[0]===code&&!usedAct[p.id],spk=p?p.id+SEP+code:'',dupSp=!k.single&&p&&usedSp[spk];
+        /* 不重複計算:方案有多個事工編碼時,場次/人數只算在第一個編碼;同一方案綁在同編碼多列時,核銷與場次只算在第一列 */
+        var spent=k.single?(st.spent[code+SEP+m]||0):(p&&!dupSp?rtSpentOf(p,cs,code,m):0);
+        if(own)usedAct[p.id]=1;if(p&&!k.single)usedSp[spk]=1;
+        var act=own?rtAct(p,ym):{g:0,jp:0,jt:0,lp:0,lt:0,hp:0,ht:0},pl=own?(plannedMap(p)[m]||0):0;
+        if(!k.base&&!spent&&!pl&&!act.g&&!act.ht)return;
+        var nm=k.name||(p&&p.name)||codeName(code,l)||'',nt=[];
+        if(p){S.expenditures.forEach(function(e){if(e.projectId===p.id&&e.diffNote&&rtExpMo(p,e)===m&&poaCodeOf(p,S.budgets.get(e.budgetId)||e,cs)===code)nt.push(String(e.diffNote).trim())});
+          S.carryovers.forEach(function(c){if(c.projectId===p.id&&rtFm(c)===m)nt.push('保留 $'+money(c.amount)+' 延至'+(c.toMonth||'?')+(c.reason?'('+String(c.reason).trim()+')':''))})}
+        var rate=k.base>0?spent/k.base:null;
+        rows.push({fy:fy,m:m,code:code,pid:p?p.id:'',name:nm,label:'#'+code+' '+nm,base:k.base,spent:spent,diff:Math.round((k.base-spent)*100)/100,rate:rate,red:k.base>0&&rate<RT_RED,
+          multi:(p&&cs.length>1)?cs.join('、'):'',planned:pl,g:act.g,hp:act.hp,ht:act.ht,jp:act.jp,jt:act.jt,lp:act.lp,lt:act.lt,auto:nt.join(';'),center:plan.center,owner:p?supOwner(p):''})})});
+    S.carryovers.forEach(function(c){var p=S.projects.get(c.projectId);if(!p||p.center!==plan.center||fyOf(p.id)!==fy)return;var fi=MONTHS.indexOf(rtFm(c));if(fi<0||fi>idx)return;
+      var cs=poaCodesFor(p),cd=poaCodeOf(p,S.budgets.get(c.budgetId)||c,cs),np=projsOfCode(cd,plan.center).length;
+      var dd=c.resolvedDate||(c.resolvedAt?ymd(new Date(c.resolvedAt)):''),done=!isActive(c);
+      resv.push({label:'#'+cd+' '+(np>1?p.name:(codeName(cd,l)||p.name)),from:rtFm(c),to:c.toMonth||'',amt:Number(c.amount)||0,reason:String(c.reason||'').trim(),done:done,date:done?dd:'',note:String(c.resolvedNote||'').trim(),fi:fi,at:c.createdAt||0})})});
+  resv.sort(function(a,b){return a.fi-b.fi||a.at-b.at});
+  var t={base:0,spent:0,diff:0,planned:0,g:0,hp:0,ht:0,jp:0,jt:0,lp:0,lt:0};
+  rows.forEach(function(r){['base','spent','diff','planned','g','hp','ht','jp','jt','lp','lt'].forEach(function(k){t[k]+=r[k]})});
+  t.rate=t.base>0?t.spent/t.base:null;t.red=t.base>0&&t.rate<RT_RED;t.diff=Math.round(t.diff*100)/100;
+  return{rows:rows,resv:resv,t:t}}
+function rtResvText(r){return(r.reason||'')+(r.done?'【'+(r.date?r.date.replace(/-/g,'/'):'日期未填')+' 用畢'+(r.note?':'+r.note:'')+'】':'')}
+function rtPct(r){return r==null?'—':(Math.round(r*1000)/10)+'%'}
+function supRate(){
+  var sel=rtSel(),d=rtBuild(sel.fy,sel.m,sel.c),o=function(a,cur,all){return(all?'<option value="">'+all+'</option>':'')+a.map(function(v){return'<option value="'+esc(v)+'"'+(cur===v?' selected':'')+'>'+esc(v)+'</option>'}).join('')};
+  var fl=function(l,k,html){return'<label style="display:grid;gap:.15rem;font-size:.8rem;color:var(--muted)">'+l+'<select data-sc="'+k+'">'+html+'</select></label>'};
+  var h='<div class="bar nosp" style="align-items:flex-end;margin:.2rem 0 1rem">'+fl('年度','rtf',o(sel.fys.length?sel.fys:[sel.fy],sel.fy))+fl('月份','rtm',o(MONTHS,sel.m))+(sel.cs.length>1?fl('中心','rtc',o(sel.cs,sel.c,'全部中心')):'')
+   +'<button class="btn" data-a="supRateXlsx">⬇ 匯出 Excel(執行率分析表)</button></div>';
+  h+='<div class="note info">本表依「年度 POA 生效版本」逐列統計 <b>'+esc(sel.fy)+' '+esc(sel.m)+'</b>:執行率 = 當月已核銷 ÷ 當月 POA 登記額,低於 '+Math.round(RT_RED*100)+'% 以紅字標示並請填寫備註;場次、人數、人次依活動日期落在當月的資料計算。下方經費保留為累計(保留所屬月份至本月)。備註可直接修改(存在這台電腦的瀏覽器,匯出 Excel 時帶入)。</div>';
+  if(!d.rows.length)return h+'<div class="empty"><b>這個月份沒有可統計的方案</b>請確認已在「年度 POA」建立該年度版本,且該月有登記額、核銷或場次。</div>';
+  var td=function(v,c){return'<td class="n'+(c?' '+c:'')+'">'+v+'</td>'};
+  var body=d.rows.map(function(r){var k=rtNoteKey(r),nt=rtNoteOf(r),warn=r.red&&!String(nt).trim();
+    return'<tr><td><b>'+esc(r.label)+'</b>'+(r.owner?'<br><small class="rem">承辦:'+esc(r.owner)+'</small>':'')+(r.multi?'<br><small class="rem">此方案有多個編碼('+esc(r.multi)+'):場次與人數只計在第一個編碼</small>':'')+'</td>'+td(money(r.base))+td(money(r.spent))+td(money(r.diff))
+     +'<td class="n"'+(r.red?' style="color:#c0392b;font-weight:700"':'')+'>'+rtPct(r.rate)+(warn?'<br><span class="pill bad">請說明</span>':'')+'</td>'
+     +'<td><input type="text" data-rnote="'+esc(k)+'" value="'+esc(nt)+'" style="width:100%;min-width:12rem" aria-label="備註"></td>'
+     +td(r.planned)+td(r.g)+td(r.hp)+td(r.ht)+td(r.jp)+td(r.jt)+td(r.lp)+td(r.lt)+'</tr>'}).join('');
+  var t=d.t,foot='<tr><td>小計</td>'+td(money(t.base))+td(money(t.spent))+td(money(t.diff))+'<td class="n"'+(t.red?' style="color:#c0392b;font-weight:700"':'')+'>'+rtPct(t.rate)+'</td><td></td>'+td(t.planned)+td(t.g)+td(t.hp)+td(t.ht)+td(t.jp)+td(t.jt)+td(t.lp)+td(t.lt)+'</tr>';
+  h+='<section class="sec"><header>'+esc(sel.fy)+' '+esc(sel.m)+' 方案執行率</header><div class="body flush"><div class="tw"><table><thead><tr><th>方案計畫</th><th class="n">POA登記額</th><th class="n">實際執行金額</th><th class="n">差異</th><th class="n">執行率</th><th>備註(差異/經費保留說明)</th><th class="n">預計場次</th><th class="n">實際場次</th><th class="n">人數</th><th class="n">人次</th><th class="n">受助家庭人數</th><th class="n">受助家庭人次</th><th class="n">社區童人數</th><th class="n">社區童人次</th></tr></thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table></div></div></section>';
+  var rb=d.resv.length?d.resv.map(function(r){return'<tr><td>'+esc(r.label)+'</td><td>'+esc(r.from)+'</td><td>'+esc(r.to)+'</td>'+td(money(r.amt))+'<td class="rest">'+esc(rtResvText(r))+'</td><td>'+(r.done?'<span class="pill run">✔ 用畢'+(r.date?'<br>'+esc(r.date.slice(5).replace('-','/')):'')+'</span>':'<span class="pill wait">保留中</span>')+'</td></tr>'}).join(''):'<tr><td colspan="6" class="rem">尚無保留紀錄</td></tr>';
+  h+='<section class="sec"><header>'+esc(sel.fy)+'年度經費保留備註(累計至'+esc(sel.m)+')</header><div class="body flush"><div class="tw"><table><thead><tr><th>方案計畫</th><th>回存保留(月份)</th><th>保留使用(月份)</th><th class="n">金額</th><th>用途說明</th><th>用畢/確認</th></tr></thead><tbody>'+rb+'</tbody></table></div></div><p class="hint" style="padding:.5rem .9rem">「用畢/確認」連動社工系統「經費保留/展延單」:狀態改為「已解除」即顯示用畢與解除日期,解除說明併入用途說明。</p></section>';
+  return h}
+/* 通用:帶樣式的 xlsx 寫出(字型、底色、框線、合併、列高、紅字) */
+function xlsxStyled(sh){
+  var enc=new TextEncoder(),files=[],H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',add=function(n,t){files.push({name:n,data:enc.encode(t)})};
+  var fonts=['<font><sz val="11"/><name val="Calibri"/></font>'],fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>'],borders=['<border><left/><right/><top/><bottom/><diagonal/></border>'],xfs=['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'],NF={'General':0,'#,##0':3,'0%':9};
+  var reg=function(a,x){var i=a.indexOf(x);if(i<0){a.push(x);i=a.length-1}return i};
+  var side=function(t,s){return s?'<'+t+' style="'+(s==='m'?'medium':'thin')+'"><color rgb="FF000000"/></'+t+'>':'<'+t+'/>'};
+  var xfOf=function(s){if(!s)return 0;
+    var f=reg(fonts,'<font>'+(s.b?'<b/>':'')+'<sz val="'+(s.z||12)+'"/>'+(s.c?'<color rgb="FF'+s.c+'"/>':'')+'<name val="'+xesc(s.n||'Microsoft JhengHei Light')+'"/></font>');
+    var fi=s.fill?reg(fills,'<fill><patternFill patternType="solid"><fgColor rgb="FF'+s.fill+'"/><bgColor indexed="64"/></patternFill></fill>'):0,b=s.bd||{};
+    var bi=reg(borders,'<border>'+side('left',b.l)+side('right',b.r)+side('top',b.t)+side('bottom',b.b)+'<diagonal/></border>');
+    return reg(xfs,'<xf numFmtId="'+(NF[s.nf||'General']||0)+'" fontId="'+f+'" fillId="'+fi+'" borderId="'+bi+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment'+(s.h?' horizontal="'+s.h+'"':'')+(s.v?' vertical="'+s.v+'"':'')+(s.w?' wrapText="1"':'')+'/></xf>')};
+  var rowsX={},maxR=0;
+  Object.keys(sh.cells).forEach(function(k){var p=k.split(','),r=+p[0],c=+p[1],cell=sh.cells[k],v=cell.v,x=xfOf(cell.s),ref=colName(c-1)+r,s=x?' s="'+x+'"':'';
+    (rowsX[r]=rowsX[r]||[]).push({c:c,x:(v===''||v==null)?'<c r="'+ref+'"'+s+'/>':(typeof v==='number'?'<c r="'+ref+'"'+s+'><v>'+v+'</v></c>':'<c r="'+ref+'"'+s+' t="inlineStr"><is><t xml:space="preserve">'+xesc(v)+'</t></is></c>')});if(r>maxR)maxR=r});
+  var sd='';for(var r=1;r<=maxR;r++){var cs=(rowsX[r]||[]).sort(function(a,b){return a.c-b.c}),ht=sh.rows&&sh.rows[r];sd+='<row r="'+r+'"'+(ht?' ht="'+ht+'" customHeight="1"':'')+'>'+cs.map(function(c){return c.x}).join('')+'</row>'}
+  add('[Content_Types].xml',H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+  add('_rels/.rels',H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  add('xl/workbook.xml',H+'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="'+xesc(sh.name)+'" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  add('xl/_rels/workbook.xml.rels',H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  add('xl/styles.xml',H+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="'+fonts.length+'">'+fonts.join('')+'</fonts><fills count="'+fills.length+'">'+fills.join('')+'</fills><borders count="'+borders.length+'">'+borders.join('')+'</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="'+xfs.length+'">'+xfs.join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+  var cols=(sh.cols||[]).map(function(w,i){return w?'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>':''}).join('');
+  add('xl/worksheets/sheet1.xml',H+'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetFormatPr defaultRowHeight="16.5"/>'+(cols?'<cols>'+cols+'</cols>':'')+'<sheetData>'+sd+'</sheetData>'+((sh.merges&&sh.merges.length)?'<mergeCells count="'+sh.merges.length+'">'+sh.merges.map(function(m){return'<mergeCell ref="'+m+'"/>'}).join('')+'</mergeCells>':'')+'<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>');
+  return zipStore(files)}
+/* 依範本版面組出「執行率分析表」工作表 */
+function rtSheet(d,fy,m){
+  var C={},merges=[],rowsH={},F1='Microsoft JhengHei Light',F2='Adobe 明體 Std L',G='D9D9D9';
+  var bd=function(a){return{l:a,r:a,t:a,b:a}};
+  var put=function(r,c,v,s){C[r+','+c]={v:v,s:s}};
+  var mg=function(r1,c1,r2,c2,v,s){for(var r=r1;r<=r2;r++)for(var c=c1;c<=c2;c++)put(r,c,(r===r1&&c===c1)?v:'',s);if(r1!==r2||c1!==c2)merges.push(colName(c1-1)+r1+':'+colName(c2-1)+r2)};
+  var outline=function(r1,c1,r2,c2){for(var r=r1;r<=r2;r++)for(var c=c1;c<=c2;c++){var cell=C[r+','+c];if(!cell)continue;var b=Object.assign({},cell.s.bd);if(r===r1)b.t='m';if(r===r2)b.b='m';if(c===c1)b.l='m';if(c===c2)b.r='m';cell.s=Object.assign({},cell.s,{bd:b})}};
+  var hs={n:F1,z:12,b:1,fill:G,h:'center',v:'center',w:1,bd:bd('t')};
+  mg(1,1,2,1,'方案計畫',hs);mg(1,2,2,2,'實際執行金額',hs);mg(1,3,2,3,'差異',hs);mg(1,4,2,4,'執行率',hs);put(1,5,'備註(差異/經費保留說明)',hs);put(2,5,'執行率紅字請說明',hs);
+  mg(1,6,2,6,'預計辦理場次',hs);mg(1,7,2,7,'實際辦理場次',hs);mg(1,8,2,8,'人數',hs);mg(1,9,2,9,'人次',hs);mg(1,10,2,10,'受助家庭\n人數',hs);mg(1,11,2,11,'受助家庭\n人次',hs);
+  put(1,12,'社區童',hs);put(1,13,'社區童',hs);put(2,12,'人數',hs);put(2,13,'人次',hs);
+  rowsH[1]=63;rowsH[2]=47.25;
+  var n=Math.max(17,d.rows.length),r0=3,len=function(s){var u=0;String(s||'').split('').forEach(function(ch){u+=ch.charCodeAt(0)>255?2:1});return u};
+  for(var i=0;i<n;i++){var r=r0+i,x=d.rows[i],sl={n:F1,z:12,fill:G,h:'left',v:'top',w:1,bd:bd('t')},sr=function(fill,nf,red){return{n:F2,z:12,fill:fill,nf:nf,h:'right',v:'center',bd:bd('t'),c:red?'FF0000':''}},sc=function(fill){return{n:F2,z:12,fill:fill,h:'center',v:'center',bd:bd('t')}};
+    if(x){var note=rtNoteOf(x);
+      put(r,1,x.label,sl);put(r,2,x.spent,sr('','#,##0'));put(r,3,x.diff,sr(G,'#,##0'));put(r,4,x.rate==null?'':Math.round(x.rate*1000)/1000,sr(G,'0%',x.red));
+      put(r,5,note,{n:'新細明體',z:12,w:1,v:'center',bd:bd('t')});
+      put(r,6,x.planned,sc());put(r,7,x.g,sc());put(r,8,x.hp,sc(G));put(r,9,x.ht,sc(G));put(r,10,x.jp,sc());put(r,11,x.jt,sc());put(r,12,x.lp,sc());put(r,13,x.lt,sc());
+      rowsH[r]=Math.max(16.5,Math.ceil(len(x.label)/46)*16.5,Math.ceil(len(note)/38)*16.5)}
+    else{put(r,1,'',sl);put(r,2,'',sr(''));put(r,3,'',sr(G));put(r,4,'',sr(G,'0%'));put(r,5,'',{n:'新細明體',z:12,bd:bd('t')});for(var c=6;c<=13;c++)put(r,c,'',sc(c===8||c===9?G:''));rowsH[r]=16.5}}
+  var rt=r0+n,t=d.t,ts={n:F1,z:12,b:1,fill:G,h:'right',v:'center',bd:bd('t')};
+  put(rt,1,'小計',{n:'Microsoft JhengHei',z:14,fill:G,h:'right',bd:bd('t')});put(rt,2,t.spent,Object.assign({nf:'#,##0'},ts));put(rt,3,t.diff,Object.assign({nf:'#,##0'},ts));put(rt,4,t.rate==null?'':Math.round(t.rate*1000)/1000,{n:F2,z:12,fill:G,nf:'0%',h:'right',v:'center',bd:bd('t'),c:t.red?'FF0000':''});
+  put(rt,5,'',ts);[t.planned,t.g,t.hp,t.ht,t.jp,t.jt,t.lp,t.lt].forEach(function(v,i){put(rt,6+i,v,{n:F1,z:12,b:1,fill:G,h:'center',v:'center',bd:bd('t')})});
+  rowsH[rt]=19.5;outline(1,1,rt,13);
+  var h1=rt+1,h2=rt+2,t1={n:F1,z:18,b:1,fill:G,h:'center',v:'center',w:1,bd:bd('t')},t2={n:F1,z:12,b:1,fill:G,h:'center',v:'center',w:1,bd:bd('t')};
+  mg(h1,1,h1,5,fy+'年度經費保留備註(累計)',t1);mg(h1,6,h2,12,'用途說明',t1);put(h1,13,'用畢',Object.assign({},t1,{z:14}));put(h2,13,'確認',Object.assign({},t1,{z:14}));
+  mg(h2,1,h2,2,'方案計畫',t2);put(h2,3,'回存保留(月份)',t2);put(h2,4,'保留使用(月份)',t2);put(h2,5,'金額',t2);rowsH[h1]=46.5;rowsH[h2]=48;
+  var rn=Math.max(12,d.resv.length),q0=h2+1;
+  for(var j=0;j<rn;j++){var rr=q0+j,y=d.resv[j],cs2={n:'Adobe 明體 Std L',z:14,h:'center',v:'center',bd:bd('t')},tx=y?rtResvText(y):'';
+    mg(rr,1,rr,2,y?y.label:'',{n:F1,z:12,h:'center',v:'center',w:1,bd:bd('t')});put(rr,3,y?y.from:'',cs2);put(rr,4,y?y.to:'',cs2);put(rr,5,y?y.amt:'',Object.assign({nf:'#,##0'},cs2));
+    mg(rr,6,rr,12,tx,{n:'新細明體',z:12,h:'left',v:'center',w:1,bd:bd('t')});
+    put(rr,13,y&&y.done?'✔ 用畢'+(y.date?'\n'+y.date.slice(5).replace('-','/'):''):'',{n:'新細明體',z:10,h:'center',v:'center',w:1,bd:bd('t')});
+    rowsH[rr]=y?Math.max(18,Math.ceil(len(tx)/75)*18,Math.ceil(len(y.label)/62)*18,y.done?30:0):18}
+  outline(h1,1,q0+rn-1,13);
+  return{name:(fy+' '+m).slice(0,31),cols:[52.43,9.86,9.5,8.57,44.43,7.5,7.5,8,8,9,9,7.5,7.7],rows:rowsH,cells:C,merges:merges}}
+async function supRateXlsx(){
+  var r=withTeam(function(){var s=rtSel(),d=rtBuild(s.fy,s.m,s.c);return{s:s,d:d}});
+  if(!r.d.rows.length){toast('這個月份沒有可匯出的資料');return}
+  var sh=rtSheet(r.d,r.s.fy,r.s.m);
+  try{await downloads.save({filename:'執行率分析表_'+r.s.fy+'_'+r.s.m+(r.s.c?'_'+r.s.c:'')+'.xlsx',data:xlsxStyled(sh)});toast('已儲存 Excel')}catch(e){if(e&&e.code!=='declined')toast('下載失敗')}
 }
 
 /* ----- 3. 月度場次與照片 ----- */
@@ -2833,8 +3033,11 @@ document.addEventListener('change',function(e){
   else SV[k]=v;
   sched();
 });
-document.addEventListener('input',function(e){var t=e.target;if(t&&t.hasAttribute&&t.hasAttribute('data-sq')){SV.mq=t.value;clearTimeout(SV._qt);SV._qt=setTimeout(function(){sched();setTimeout(function(){var i=document.querySelector('[data-sq]');if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length)}catch(x){}}},0)},350)}});
+document.addEventListener('input',function(e){var t=e.target;if(t&&t.hasAttribute&&t.hasAttribute('data-rnote')){rtNotes()[t.getAttribute('data-rnote')]=t.value;try{localStorage.setItem('rtNotes',JSON.stringify(SV.rnote))}catch(x){}return}if(t&&t.hasAttribute&&t.hasAttribute('data-sq')){SV.mq=t.value;clearTimeout(SV._qt);SV._qt=setTimeout(function(){sched();setTimeout(function(){var i=document.querySelector('[data-sq]');if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length)}catch(x){}}},0)},350)}});
 Object.assign(A,{
+  supRateXlsx:function(){supRateXlsx()},
+  rkOpen:function(){rkOpen()},
+  rkSave:function(){rkSave()},
   supsub:function(d){SV.sub=d.v;if(d.v==='sec'&&!SEC.items)secLoad();sched()},
   secNew:function(){openForm('funitem',null,null)},
   secsub:function(d){SV.secsub=d.v;sched()},
@@ -2951,7 +3154,7 @@ function poaHandoverOpen(code,slot,item){
    +'<div class="fld"><label for="hoBind">綁定方案</label><select id="hoBind">'+poaBindOpts('', '')+'</select><div class="help">選了承辦社工後,只列出他的方案。</div></div>'
    +'<div class="err" id="hoerr" role="alert"></div><div class="foot"><button type="button" class="btn" data-a="mclose">取消</button><button type="button" class="btn pri" data-a="poaHoSave" id="hosave">'+(first?'儲存派發':'確認交接')+'</button></div></div></div></div>';
   modalOpen=true;
-  el.onchange=function(e){var t=e.target;if(t&&t.id==='hoUser'){inSup(function(){var b=document.getElementById('hoBind'),m=null;b.innerHTML=poaBindOpts('',t.value);if(t.value)S.projects.forEach(function(x){if(x.owner===t.value&&x.center===window.__poaCenter&&x.code===code&&!m)m=x});if(m)b.value=m.id})}}
+  el.onchange=function(e){var t=e.target;if(t&&t.id==='hoUser'){inSup(function(){var b=document.getElementById('hoBind'),m=null;b.innerHTML=poaBindOpts('',t.value);if(t.value)S.projects.forEach(function(x){if(x.owner===t.value&&x.center===window.__poaCenter&&pHas(x,code)&&!m)m=x});if(m)b.value=m.id})}}
 }
 function poaHandoverSave(){
   var ctx=window.__ho,err=document.getElementById('hoerr');err.textContent='';
@@ -2961,7 +3164,7 @@ function poaHandoverSave(){
   var chain=sls[si]||[],cur=chain.length?chain[chain.length-1]:null;
   if(cur&&cur.uid===uv){err.textContent='接手人員與目前承辦相同。';return}
   var monEl=document.getElementById('hoMon'),mon=monEl?monEl.value:'',pid=document.getElementById('hoBind').value;
-  if(pid){var used={};Object.keys(v.binds||{}).forEach(function(c){used[v.binds[c]]=c});Object.keys(v.more||{}).forEach(function(c){(v.more[c]||[]).forEach(function(id){used[id]=c})});if(cur&&cur.pid)delete used[cur.pid];if(used[pid]){err.textContent='這個方案已綁定在事工編碼「'+used[pid]+'」。';return}}
+  if(pid){var used={};Object.keys(v.binds||{}).forEach(function(c){used[v.binds[c]+SEP+c]=c});Object.keys(v.more||{}).forEach(function(c){(v.more[c]||[]).forEach(function(id){used[id+SEP+c]=c})});if(cur&&cur.pid)delete used[cur.pid+SEP+code];if(used[pid+SEP+code]){err.textContent='這個方案已綁定在這個事工編碼下(同一方案可綁定到不同編碼,但同一編碼只能綁一次)。';return}}
   var u=TM.users[uv],nm=(u&&u.name)||'';
   if(cur){cur.left=true;var ne=document.getElementById('hoNote');if(ne&&ne.value.trim())cur.leftNote=ne.value.trim();cur.leftFrom=mon}
   chain.push({uid:uv,name:nm,pid:pid||'',from:cur?mon:''});sls[si]=chain;
